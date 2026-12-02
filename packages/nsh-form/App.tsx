@@ -1020,8 +1020,9 @@ function BindingsScreen() {
       size: "s",
       picked: [] as string[],
       volume: 3,
-      day: null as string | null,
-      range: null as [string | null, string | null] | null,
+      // Starts in November 2026 so the calendars open on the month the bindings tests pick from.
+      day: "2026-11-01" as string | null,
+      range: ["2026-11-01", "2026-11-01"] as [string | null, string | null] | null,
       time: null as string | null,
       swatch: "#ff0000",
       code: "",
