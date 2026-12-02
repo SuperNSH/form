@@ -181,8 +181,8 @@ Table 1 rows: 291. done: 146. not applicable: 145. not done: 0.
 |---|---|---|---|
 | `ToggleGroup (no helper)` | not applicable | b4 | nsh/base ToggleGroup props are disabled and children. The value sits on its Toggle items, bound with toggleButtonProps(list, item). |
 | `RadioGroup (no helper)` | not applicable | b5 | nsh/base RadioGroup props are children only. The value sits on its Radio items, bound with radioProps(field, option). |
-| `ColorField (no helper)` | not applicable | - | nsh/base ColorField props are channel, colorSpace, format, disabled, placeholder and accessibilityLabel. It holds no value in NSH 0.7.1 (`nsh-base/src/color_picker/mod.rs`), so there is nothing to bind; ColorPicker is the value control. |
-| `focusFirstInvalid on NumberInput` | done | 23e-2 | NumberInput's ref focuses its text field in NSH 0.7.1 (`nsh-base/src/number_input.rs`, `NumberInputApi`), so typed digits reach it. The test follows that source and was changed in the NSH 0.7 move; it has not been run on 0.7.1. |
+| `ColorField (no helper)` | not applicable | - | nsh/base ColorField props are channel, colorSpace, format, disabled, placeholder and accessibilityLabel. It holds no value in NSH 0.8.0 (`nsh-base/src/color_picker/mod.rs`), so there is nothing to bind; ColorPicker is the value control. |
+| `focusFirstInvalid on NumberInput` | done | 23e-2 | NumberInput's ref focuses its text field in NSH 0.8.0 (`nsh-base/src/number_input.rs`, `NumberInputApi`), so typed digits reach it. The test follows that source and was changed in the NSH 0.7 move; it passes on 0.8.0. |
 
 ### form-core index exports (re-exported unchanged)
 
