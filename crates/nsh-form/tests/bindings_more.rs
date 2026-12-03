@@ -1,5 +1,3 @@
-//! Tests for the bindings of nsh-base value controls: toggle, combobox and editor.
-
 use std::time::{Duration, SystemTime};
 
 use nsh_base::{SelectEntry, SelectItem, combobox, editor, toggle};

@@ -5,10 +5,6 @@ import { createForm, type FormWithExtras } from "./createForm";
 import type { FieldComponent } from "./createField";
 import { mergeProps } from "./props";
 
-/**
- * The contexts `createFormHook` reads. The field context holds the field accessor a
- * `form.AppField` child receives; the form context holds the form an `AppForm` provides.
- */
 export function createFormHookContexts() {
   const fieldContext = context<Accessor<AnyFieldApi>>(null as never);
 
@@ -33,10 +29,8 @@ export function createFormHookContexts() {
   return { fieldContext, useFieldContext, useFormContext, formContext };
 }
 
-/** A field component of `createFormHook`, rendered as `<field.TextField />` inside an `AppField` child. */
 export type FieldComponents = Record<string, Component<any>>;
 
-/** The form `useAppForm` returns: the `FormApi` with `AppField`, `AppForm` and the form components. */
 export type AppFormApi<TFormData, TFieldComponents extends FieldComponents, TFormComponents extends FieldComponents> = FormWithExtras<
   TFormData,
   any,
@@ -56,25 +50,21 @@ export type AppFormApi<TFormData, TFieldComponents extends FieldComponents, TFor
     AppForm: Component<{ children?: JSX.Element }>;
   };
 
-/** Options of `withForm` and `withFieldGroup` components: the form options, and a render function. */
 export interface WithFormProps<
   TFormData,
   TRenderProps extends Record<string, unknown>,
   TFieldComponents extends FieldComponents = FieldComponents,
   TFormComponents extends FieldComponents = FieldComponents,
 > extends FormOptions<TFormData, any, any, any, any, any, any, any, any, any, any, any> {
-  /** Extra props for `render`, besides `form`. */
   props?: TRenderProps;
   render: (props: TRenderProps & { form: AppFormApi<TFormData, TFieldComponents, TFormComponents>; children?: JSX.Element }) => JSX.Element;
 }
 
-/** Options of `withFieldGroup`: the field-group options, props for `render`, and the render function. */
 export interface WithFieldGroupProps<TFieldGroupData, TRenderProps extends Record<string, unknown>> extends BaseFormOptions<TFieldGroupData, unknown> {
   props?: TRenderProps;
   render: (props: TRenderProps & { group: FieldGroupExtras<TFieldGroupData>; children?: JSX.Element }) => JSX.Element;
 }
 
-/** Options of `createFormHook`: the components and the contexts they are bound to. */
 export interface CreateFormHookProps<TFieldComponents extends FieldComponents, TFormComponents extends FieldComponents> {
   fieldComponents: TFieldComponents;
   fieldContext: ReturnType<typeof createFormHookContexts>["fieldContext"];
@@ -82,10 +72,6 @@ export interface CreateFormHookProps<TFieldComponents extends FieldComponents, T
   formContext: ReturnType<typeof createFormHookContexts>["formContext"];
 }
 
-/**
- * Binds app components to a form type: `useAppForm` makes the form, `withForm` makes a component
- * that takes the form as `form`, and `withFieldGroup` does the same for a field group.
- */
 export function createFormHook<const TFieldComponents extends FieldComponents, const TFormComponents extends FieldComponents>(
   opts: CreateFormHookProps<TFieldComponents, TFormComponents>,
 ) {

@@ -9,7 +9,6 @@ const emailRules = ({ value }: { value: string }) =>
 const passwordRules = ({ value }: { value: string }) =>
   required("Enter a password")({ value }) ?? minLength(8, "Too short")({ value });
 
-/** A sign-in form on the public API: rules, a dirty flag, a submit that runs only when the values are valid. */
 function Demo() {
   const submitted = signal("Not submitted yet");
   const form = createForm(() => ({

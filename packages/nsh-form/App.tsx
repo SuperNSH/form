@@ -75,12 +75,10 @@ import {
   useStore,
 } from "./src";
 
-/** An error as text: a string, or a Standard Schema issue's message. */
 function show(error: unknown): string {
   return typeof error === "string" ? error : String((error as { message: string }).message);
 }
 
-/** A button that unfocuses the focused input, as the app's own keyboard dismiss does. */
 function Blur() {
   return (
     <Text role="button" onPress={() => Keyboard.dismiss()}>
@@ -89,7 +87,6 @@ function Blur() {
   );
 }
 
-/** The state a test reads: the field's flags, errors and the causes that set them, as text. */
 function meta(field: AnyFieldApi): string {
   const m = field.state.meta;
   const causes = Object.entries(m.errorMap)
@@ -347,10 +344,6 @@ function SubmitScreen() {
   );
 }
 
-/**
- * Form options as core applies them. `always` and `normal` run an async check on each edit;
- * `submitAlways` and `submitNormal` fail a sync submit rule, which is where `asyncAlways` acts.
- */
 function OptionsScreen() {
   const alwaysRuns = signal(0);
   const normalRuns = signal(0);
@@ -775,7 +768,6 @@ function ControlsScreen() {
   );
 }
 
-/** Focus: the first invalid field with an input gets focus. `filled` leaves only the input-less field invalid. */
 function FocusScreen(props: { filled: boolean }) {
   const invalid = signal(0);
   const form = createForm(() => ({
@@ -857,7 +849,6 @@ function SmokeScreen() {
 
 const groupDefaults = { address: { city: "" } };
 
-/** Field groups: `group.Field name="city"` is `form.Field name="address.city"`. */
 const CityGroup = withFieldGroup({
   defaultValues: { city: "" },
   render: ({ group }) => (
@@ -890,7 +881,6 @@ function GroupScreen() {
 
 type Tag = { name: string };
 
-/** The field API: array and value methods called on the field object a `form.Field` child gets. */
 function FieldApiScreen() {
   const form = createForm(() => ({ defaultValues: { tags: [{ name: "a" }, { name: "b" }] as Tag[] } }));
   const tagsOptions = {
@@ -975,7 +965,6 @@ function FieldApiScreen() {
   );
 }
 
-/** Fine-grained: each line counts the runs of one binding, so a test sees which ones woke. */
 function FineScreen() {
   const counts = { emailValue: 0, emailTouched: 0, nameValue: 0, nameErrors: 0 };
   const form = createForm(() => ({ defaultValues: { email: "", name: "" } }));
@@ -1009,7 +998,6 @@ const choices = [
   { value: "navy", title: "Navy" },
 ];
 
-/** Every value-holding control of `nsh/base`, bound to one form. Each control has its own test. */
 function BindingsScreen() {
   const form = createForm(() => ({
     defaultValues: {
@@ -1020,7 +1008,6 @@ function BindingsScreen() {
       size: "s",
       picked: [] as string[],
       volume: 3,
-      // Starts in November 2026 so the calendars open on the month the bindings tests pick from.
       day: "2026-11-01" as string | null,
       range: ["2026-11-01", "2026-11-01"] as [string | null, string | null] | null,
       time: null as string | null,
@@ -1149,7 +1136,6 @@ function BindingsScreen() {
   );
 }
 
-/** The first error of a field, as a line of text, with a test ID. */
 function FieldError(props: { testID: string; field: Accessor<AnyFieldApi> }) {
   return (
     <If when={props.field().state.meta.errors[0]}>
@@ -1158,7 +1144,6 @@ function FieldError(props: { testID: string; field: Accessor<AnyFieldApi> }) {
   );
 }
 
-/** Form-level and field-level validators for each trigger: mount, blur, dynamic, and their async forms. */
 function RulesScreen() {
   const runs = signal(0);
   const blurredAt = signal(0);
@@ -1247,10 +1232,6 @@ function RulesScreen() {
   );
 }
 
-/**
- * `onDynamic` and `onDynamicAsync` run only when the validation logic adds them. `revalidateLogic` adds them
- * on the event it watches (here `blur`, before a submit), so a blur of each field runs them.
- */
 function DynamicScreen() {
   const blurredAt = signal(0);
   const checkedAt = signal(0);
@@ -1313,7 +1294,6 @@ function DynamicScreen() {
   );
 }
 
-/** Form options: formId, defaultState, transform, and the three validation logics. */
 function FormRulesScreen() {
   const submitOnly: ValidationLogicFn = (props) => {
     if (props.event.type !== "submit") return props.runValidation({ validators: [], form: props.form });
@@ -1388,7 +1368,6 @@ function FormRulesScreen() {
   );
 }
 
-/** Array validation from an index: rows 0..n-1, validated from `start` onward. */
 function ArrayRulesScreen() {
   const form = createForm(() => ({ defaultValues: { items: [{ name: "" }, { name: "" }, { name: "" }] } }));
   const rows = [0, 1, 2];
@@ -1414,7 +1393,6 @@ function ArrayRulesScreen() {
   );
 }
 
-/** Options that change at run time: a form default and a field's validator, read live. */
 function UpdateScreen() {
   const prefix = signal("Ada");
   const minimum = signal(2);
@@ -1442,7 +1420,6 @@ function UpdateScreen() {
   );
 }
 
-/** Groups and contexts: a group's AppField, Subscribe and AppForm, and useFormContext inside an AppForm. */
 function GroupContextScreen() {
   const form = useAppForm(() => ({ defaultValues: { address: { city: "" }, title: "" } }));
   const address = createFieldGroup(() => ({ form, fields: "address", formComponents: {} }));
@@ -1462,7 +1439,6 @@ function GroupContextScreen() {
   );
 }
 
-/** Reads the form from `useFormContext`, inside an `AppForm`. */
 function InnerTitle() {
   const form = hooks.useFormContext<{ address: { city: string }; title: string }>();
   return (
@@ -1472,7 +1448,6 @@ function InnerTitle() {
   );
 }
 
-/** Async parse of a whole form and of one field, through Standard Schema. */
 function ParseScreen() {
   const form = createForm(() => ({ defaultValues: { name: "" } }));
   const result = signal("none");
@@ -1514,7 +1489,6 @@ function ParseScreen() {
   );
 }
 
-/** The react-form and solid-form names, each used once. */
 function AliasesScreen() {
   const form = useForm(() => ({ defaultValues: { name: "", pair: { city: "" } } }));
   const name = useField(() => ({
@@ -1538,7 +1512,6 @@ function AliasesScreen() {
   );
 }
 
-/** The gpui-form rule helpers, saved drafts, changed values and diagnostics, on one form. */
 function GpuiScreen() {
   const form = createForm(() => ({
     defaultValues: { email: "", homepage: "", slug: "", id: "", name: "", age: "", code: "", plan: "free" },
@@ -1641,10 +1614,6 @@ function GpuiScreen() {
   );
 }
 
-/**
- * Every control that reports a blur, with an email field that the submit makes invalid. The focus move
- * to the email blurs the control, and that blur must keep the form-level submit error.
- */
 function FocusControlsScreen() {
   const form = createForm(() => ({
     defaultValues: { email: "", input: "", amount: null as number | null, otp: "", code: "", notes: null as unknown },
@@ -1697,7 +1666,6 @@ function FocusControlsScreen() {
   );
 }
 
-/** Only the control named by the launch parameter `only` is required, so a failed submit focuses that control. */
 function FocusEachScreen() {
   const only = String(host.params.only ?? "");
   const form = createForm(() => ({

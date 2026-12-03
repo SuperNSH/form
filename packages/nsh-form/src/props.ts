@@ -1,7 +1,3 @@
-/**
- * Merges props so each key reads live from the last source that has it. Spreading props
- * would copy their getters' values once, and a component runs once, so it would go stale.
- */
 export function mergeProps<T extends object>(...sources: object[]): T {
   const merged: Record<PropertyKey, unknown> = {};
   const keys = new Set<PropertyKey>();

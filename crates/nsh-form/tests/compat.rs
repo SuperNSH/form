@@ -1,6 +1,3 @@
-//! Compiles and runs every public name the existing callers use. If one of
-//! these stops compiling, a caller on `main` breaks.
-
 use std::time::{Duration, SystemTime};
 
 use nsh_base::input;

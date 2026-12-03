@@ -1,5 +1,3 @@
-//! Tests for the TanStack names that the named tests reach only indirectly.
-
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
@@ -395,7 +393,6 @@ pub fn SameValueApp() -> impl IntoElement {
         SAME_VALUE_RUNS.fetch_add(1, Ordering::SeqCst);
         None
     });
-    // An effect that writes back what it reads settles only if an equal value is not a change.
     effect(move || {
         let trimmed = nick.value().trim().to_owned();
         nick.set(trimmed);

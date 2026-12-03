@@ -2,7 +2,6 @@ import { expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 import { start, text } from "./support";
 
-/** The form's values as printed by the bindings screen. */
 function values(app: App): Record<string, unknown> {
   const found = text(app).split("\n").find((line) => line.startsWith("values "));
   if (!found) throw new Error("no values line");

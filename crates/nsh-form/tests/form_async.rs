@@ -1,6 +1,3 @@
-//! Form-level async validators: `on_blur_async` runs when a field blurs and reports on the field
-//! it names, and `on_dynamic_async` reruns after a submit attempt and reports on the form.
-
 use std::time::{Duration, SystemTime};
 
 use nsh_base::input;

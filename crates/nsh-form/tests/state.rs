@@ -1,5 +1,3 @@
-//! Tests for default state, save and restore, transform, runtime update and merge.
-
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
@@ -226,7 +224,6 @@ pub fn EqualChangeApp() -> impl IntoElement {
 
 #[test]
 fn handle_change_with_an_equal_value_counts_as_a_change() {
-    // TanStack setValue calls setFieldValue, which always sets isTouched and isDirty and validates.
     let mut app = start(Root::of::<EqualChangeApp>());
     app.wait_for("text:state touched false changed false errors ")
         .unwrap();

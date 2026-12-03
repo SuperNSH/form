@@ -1,7 +1,6 @@
 import { expect, test } from "nsh/test";
 import { start, text } from "./support";
 
-/** Types into `control`, with the email holding a value the submit will reject: the focus move to the email blurs `control`. */
 async function focusThenSubmit(control: (app: Awaited<ReturnType<typeof start>>) => Promise<void>) {
   const app = await start("focusControls");
   await app.type("id:fc-email", "taken@example.com");

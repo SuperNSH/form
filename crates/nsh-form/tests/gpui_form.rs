@@ -1,7 +1,3 @@
-//! Tests for the gpui-form names the finish brief lists: the url, slug, uuid and required_when
-//! rules, changed paths, the submit tracker's error accessors, diagnostics, and the optional
-//! phone and persist features.
-
 use std::time::{Duration, SystemTime};
 
 use nsh_base::input;
@@ -169,7 +165,6 @@ static STORED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 #[cfg(feature = "persist")]
 #[component]
 pub fn PersistApp() -> impl IntoElement {
-    // The saved value is seeded here, as a previous run would have left it.
     let _ = nsh_core::storage::Storage::set_item(
         "gpui-form-persist-test",
         "{\"url\":\"https://seeded.example\",\"slug\":\"\",\"uuid\":\"\",\"newsletter\":false,\"email\":\"\"}",
@@ -179,7 +174,6 @@ pub fn PersistApp() -> impl IntoElement {
     view()
         .child(url.bind(input().test_id("url")))
         .child(text(move || format!("url {}", url.value())))
-        // Reads the stored copy on press, after the debounced save has run.
         .child(text("check").on_press(move || {
             *STORED.lock().unwrap() =
                 nsh_core::storage::Storage::get_item("gpui-form-persist-test").unwrap_or_default();
@@ -209,7 +203,6 @@ const DEBOUNCE_KEY: &str = "gpui-form-debounce-test";
 #[component]
 pub fn DebounceApp() -> impl IntoElement {
     const KEY: &str = DEBOUNCE_KEY;
-    // Starts empty, as a first run would.
     let _ = nsh_core::storage::Storage::set_item(
         KEY,
         "{\"url\":\"\",\"slug\":\"\",\"uuid\":\"\",\"newsletter\":false,\"email\":\"\"}",
@@ -242,7 +235,6 @@ fn persist_debounce_writes_once_and_save_and_restore_hold() {
     let mut app = start(Root::of::<DebounceApp>());
     app.wait_for("text:email ").unwrap();
 
-    // A burst of edits with no time between them writes once, after the debounce.
     app.type_text("id:email", "abc").unwrap();
     app.wait_for("text:email abc").unwrap();
     app.press("text:count").unwrap();
@@ -251,13 +243,11 @@ fn persist_debounce_writes_once_and_save_and_restore_hold() {
     app.press("text:count").unwrap();
     assert_eq!(writes(), 1, "the burst writes once");
 
-    // Save writes now, without waiting for the debounce.
     app.type_text("id:email", "d").unwrap();
     app.press("text:save").unwrap();
     app.press("text:count").unwrap();
     assert_eq!(writes(), 2, "save writes at once");
 
-    // A pending save is dropped by restore, so the saved value comes back and stays.
     app.type_text("id:email", "e").unwrap();
     app.press("text:restore").unwrap();
     app.wait_for("text:email abcd").unwrap();
@@ -265,7 +255,6 @@ fn persist_debounce_writes_once_and_save_and_restore_hold() {
     app.press("text:count").unwrap();
     assert_eq!(writes(), 2, "the stale save did not write");
 
-    // With nothing saved, restore keeps the values but still drops the pending save.
     app.press("text:forget").unwrap();
     app.type_text("id:email", "x").unwrap();
     app.press("text:restore").unwrap();

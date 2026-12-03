@@ -1,6 +1,3 @@
-//! Tests for schemas: sync and async checks of the whole value, field-level schemas, and the
-//! parse methods. The schemas are hand-written; no schema library is involved.
-
 use std::future::Future;
 use std::pin::Pin;
 use std::time::{Duration, SystemTime};
@@ -26,7 +23,6 @@ struct Profile {
     nick: String,
 }
 
-/// Whole-value rules: the nick needs three characters, reported on the field `nick`.
 struct ProfileSchema;
 
 impl Schema<Profile> for ProfileSchema {
@@ -39,7 +35,6 @@ impl Schema<Profile> for ProfileSchema {
     }
 }
 
-/// A string rule for one field.
 struct NickLength;
 
 impl Schema<String> for NickLength {
@@ -52,7 +47,6 @@ impl Schema<String> for NickLength {
     }
 }
 
-/// An async rule: a nick the server already has.
 struct Taken;
 
 impl AsyncSchema<Profile> for Taken {
@@ -136,7 +130,6 @@ fn parse_value_with_schema_checks_one_field() {
     app.wait_for("text:parsed field true").unwrap();
 }
 
-/// An async string rule: a nick the server already has.
 struct TakenNick;
 
 impl AsyncSchema<String> for TakenNick {

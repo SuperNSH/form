@@ -1,6 +1,3 @@
-//! One test per nsh-base value control, driven the way the TypeScript binding tests drive it: a
-//! typed value, a press, a drag, or typing into the editor.
-
 use std::time::{Duration, SystemTime};
 
 use nsh_base::rich_editor::view::rich_editor;
@@ -180,7 +177,6 @@ pub fn CalendarApp() -> impl IntoElement {
 fn bind_calendar_a_press_on_a_day_sets_the_date() {
     let mut app = start(Root::of::<CalendarApp>());
     app.press("text:15 >> nth=0").unwrap();
-    // The calendar opens on January 2026, so the day pressed is 15 January.
     app.wait_for_within("text:day Single(Some(2026-01-15))", Duration::from_secs(5))
         .unwrap();
 }

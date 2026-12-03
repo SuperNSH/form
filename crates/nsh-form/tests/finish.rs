@@ -1,6 +1,3 @@
-//! Tests for the names the finish brief reopened: pattern, form_id, get_field_value and
-//! the default submit meta.
-
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
@@ -118,7 +115,5 @@ fn submit_checks_run_together() {
     let mut app = start(Root::of::<ConcurrentChecksApp>());
     app.press("text:submit").unwrap();
     app.run_for(Duration::from_millis(200)).unwrap();
-    // Two checks of 200ms each finish together when they run together. One after
-    // another, only one would have finished.
     assert_eq!(CHECKS_DONE.load(Ordering::SeqCst), 2);
 }

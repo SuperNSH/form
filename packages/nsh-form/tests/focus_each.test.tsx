@@ -2,7 +2,6 @@ import { expect, open, test } from "nsh/test";
 import type { App } from "nsh/test";
 import { text } from "./support";
 
-/** Opens the focus screen where only `only` is required, so a failed submit focuses it. */
 function openOnly(only: string): Promise<App> {
   return open("../App.tsx", { clock: {}, host: { params: { screen: "focusEach", only } } });
 }

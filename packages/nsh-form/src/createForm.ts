@@ -13,17 +13,14 @@ import { focusFirstInvalid } from "./bind";
 import { mergeProps } from "./props";
 import { type StoreLike, subscribe, type SubscribeProps, useStore } from "./store";
 
-/** Renders `children` with the selected slice; a binding in them reruns only when that slice changes. */
 export type SubscribeComponent<TState> = <TSelected = TState>(
   props: SubscribeProps<TState, TSelected>,
 ) => JSX.Element;
 
-/** `form.useStore(selector?)`: an accessor of the selected slice of the form state. */
 export type UseStoreFn<TState> = <TSelected = TState>(
   selector?: (state: TState) => TSelected,
 ) => Accessor<TSelected>;
 
-/** What `createForm` adds to `FormApi`: the components and hooks that render it. */
 export interface FormExtras<
   TFormData,
   TOnMount extends undefined | FormValidateOrFn<TFormData>,
@@ -83,7 +80,6 @@ export interface FormExtras<
       TOnServer
     >
   >;
-  /** The same as `useStore`, under the name TanStack's Solid adapter uses. */
   useSelector: UseStoreFn<
     FormState<
       TFormData,
@@ -101,7 +97,6 @@ export interface FormExtras<
   >;
 }
 
-/** A `FormApi` with the NSH components and hooks of `FormExtras`. */
 export type FormWithExtras<
   TFormData,
   TOnMount extends undefined | FormValidateOrFn<TFormData>,
@@ -144,11 +139,6 @@ export type FormWithExtras<
     TSubmitMeta
   >;
 
-/**
- * Makes a form from options read live, so `validators` and `defaultValues` can change. The
- * form is mounted now and unmounted through `cleanup`. A `Field` made from it reads
- * `form.state` through TanStack's own store, so `form.Field` is the way to bind inputs.
- */
 export function createForm<
   TFormData,
   TOnMount extends undefined | FormValidateOrFn<TFormData>,

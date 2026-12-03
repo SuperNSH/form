@@ -3,8 +3,6 @@ import { Input } from "nsh/base";
 import { expect, test } from "nsh/test";
 import { createFieldGroup, createForm, createFormHook, createFormHookContexts, createFormGroup, inputProps, toggleProps } from "../src";
 
-/** The `@ts-expect-error` lines below must be type errors under `nsh check`: a wrong path or a wrong value type. */
-
 const form = createForm(() => ({ defaultValues: { address: { city: "" }, title: "", tags: [{ name: "a" }] } }));
 
 const address = createFieldGroup(() => ({ form, fields: "address" }));
@@ -51,7 +49,6 @@ export function WithGroupTypes() {
   );
 }
 
-/** Array rows: a template literal with a number checks as a path without a cast. */
 export function ArrayRow(props: { row: number }) {
   return (
     <form.Field name={`tags[${props.row}].name`}>
@@ -68,7 +65,6 @@ test("the typed names and values of the group and form APIs are checked by nsh c
   expect(typeof createFormGroup).toBe("function");
 });
 
-/** A fields map: each key is a group field, each value a path of the form. */
 const mapped = createFieldGroup(() => ({ form, fields: { town: "address.city" } }));
 
 export function MappedTypes() {

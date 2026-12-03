@@ -1,6 +1,3 @@
-//! Tests for the registration and validation reads: getInfo, getLinkedFields,
-//! validationMetaMap, fieldMetaBase and getFieldInfo.
-
 use std::time::{Duration, SystemTime};
 
 use nsh_base::input;
