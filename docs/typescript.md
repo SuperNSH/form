@@ -4,17 +4,17 @@ TanStack Form for Native Shell (NSH) TSX apps. This is `@tanstack/form-core` 1.3
 
 ## Install
 
-This package is not on npm. Add a checkout as a path dependency in the app's `nsh.json`:
+This package is not on npm. Add a checkout's `tsx/` directory as a path dependency in the app's `nsh.json`:
 
 ```json
 {
   "dependencies": {
-    "nsh-form": { "path": "path/to/form" }
+    "nsh-form": { "path": "path/to/form/tsx" }
   }
 }
 ```
 
-Then import from `"nsh-form"`. Its only dependency, `@tanstack/form-core` 1.33.5, is installed by running `bun install` once in the form checkout.
+Then import from `"nsh-form"`. Its only dependency, `@tanstack/form-core` 1.33.5, is installed by running `bun install` once in the form checkout. The path points at `tsx/` because `nsh add` rejects a Cargo crate root without a `#[native_module]`, and this crate has no Rust-to-TSX bridge.
 
 ## A form with a field
 

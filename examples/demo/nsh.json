@@ -6,6 +6,6 @@
   "entry": "App.tsx",
   "capabilities": {},
   "dependencies": {
-    "nsh-form": { "path": "../.." }
+    "nsh-form": { "path": "../../tsx" }
   }
 }

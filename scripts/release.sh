@@ -76,6 +76,7 @@ edit("Cargo.toml", manifest)
 def version_field(text):
     return re.sub(r'(?m)^(  "version": )"[^"]*"', rf'\g<1>"{new}"', text, count=1)
 edit("package.json", version_field)
+edit("tsx/nsh.json", version_field)
 def snippets(text):
     text = re.sub(rf'(?m)^((?:{names}) = )"[0-9][^"]*"', rf'\g<1>"{minor}"', text)
     text = re.sub(rf'(?m)^((?:{names}) = \{{ version = )"[0-9][^"]*"', rf'\g<1>"{minor}"', text)

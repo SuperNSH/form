@@ -48,7 +48,7 @@ function Consumer() {
 mount(Consumer);
 TSX
 nsh init .
-nsh add --path "$package"
+nsh add --path "$package/tsx"
 nsh check
 nsh build
 sed -i.bak 's/createForm/createFormm/g' App.tsx
