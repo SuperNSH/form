@@ -1,10 +1,36 @@
-[workspace]
-members = ["crates/nsh-form"]
-resolver = "3"
-
-[workspace.package]
+[package]
+name = "nsh-form"
+description = "Typed forms for Native Shell Rust and TSX apps, following TanStack Form"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/SuperNSH/form"
 authors = ["hmziqrs"]
+readme = "README.md"
+keywords = ["nshm", "nsh", "forms", "validation", "tanstack"]
+include = ["/Cargo.toml", "/LICENSE", "/README.md", "/nsh.json", "/src/**", "/tsx/**"]
+
+[workspace]
+exclude = ["examples"]
+resolver = "3"
+
+[lib]
+name = "nsh_form"
+path = "src/lib.rs"
+
+[features]
+phone = ["dep:phonenumber", "freeoxide-gpui-form-core/phone"]
+persist = ["dep:serde", "dep:serde_json"]
+
+[dependencies]
+freeoxide-gpui-form-core = "0.11"
+nsh-base = "0.8.1"
+nsh-core = "0.8.1"
+regex = "1.13.1"
+phonenumber = { version = "0.3", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+
+[dev-dependencies]
+nsh-engine = { version = "0.8.1", default-features = false }
+nsh-testing = { version = "0.8.1", default-features = false }

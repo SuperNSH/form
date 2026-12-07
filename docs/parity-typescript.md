@@ -1,9 +1,9 @@
 # Parity: nsh-form on @tanstack/form-core (TypeScript)
 
-This file has two tables. Table 1 is TanStack Form's names (form-core 1.33.5, with the React and Solid adapter names). Table 2 is gpui-form's names. Status: `done` = a test in `packages/nsh-form/tests/` covers it; `not applicable` = a type, a core internal, a control with no value, or a concept NSH 0.6.0 cannot provide (the note says which); `not done` = none remain.
+This file has two tables. Table 1 is TanStack Form's names (form-core 1.33.5, with the React and Solid adapter names). Table 2 is gpui-form's names. Status: `done` = a test in `examples/tsx-app/tests/` covers it; `not applicable` = a type, a core internal, a control with no value, or a concept NSH 0.8.1 cannot provide (the note says which); `not done` = none remain.
 # Parity: nsh-form on @tanstack/form-core (TypeScript)
 
-Reference: TanStack Form 1.33.5 (`@tanstack/form-core`, `@tanstack/solid-form`, `@tanstack/react-form` names). Test IDs are the number prefix of `test("…")` in `packages/nsh-form/tests/*.test.tsx` (for example `17b`, `b4`, `gp12`, `23d-3`); `fine_grained` and `types` name their files.
+Reference: TanStack Form 1.33.5 (`@tanstack/form-core`, `@tanstack/solid-form`, `@tanstack/react-form` names). Test IDs are the number prefix of `test("…")` in `examples/tsx-app/tests/*.test.tsx` (for example `17b`, `b4`, `gp12`, `23d-3`); `fine_grained` and `types` name their files.
 
 Table 1 rows: 291. done: 146. not applicable: 145. not done: 0.
 
@@ -181,8 +181,8 @@ Table 1 rows: 291. done: 146. not applicable: 145. not done: 0.
 |---|---|---|---|
 | `ToggleGroup (no helper)` | not applicable | b4 | nsh/base ToggleGroup props are disabled and children. The value sits on its Toggle items, bound with toggleButtonProps(list, item). |
 | `RadioGroup (no helper)` | not applicable | b5 | nsh/base RadioGroup props are children only. The value sits on its Radio items, bound with radioProps(field, option). |
-| `ColorField (no helper)` | not applicable | - | nsh/base ColorField props are channel, colorSpace, format, disabled, placeholder and accessibilityLabel. It holds no value in NSH 0.8.0 (`nsh-base/src/color_picker/mod.rs`), so there is nothing to bind; ColorPicker is the value control. |
-| `focusFirstInvalid on NumberInput` | done | 23e-2 | NumberInput's ref focuses its text field in NSH 0.8.0 (`nsh-base/src/number_input.rs`, `NumberInputApi`), so typed digits reach it. The test follows that source and was changed in the NSH 0.7 move; it passes on 0.8.0. |
+| `ColorField (no helper)` | not applicable | - | nsh/base ColorField props are channel, colorSpace, format, disabled, placeholder and accessibilityLabel. It holds no value in NSH 0.8.1 (`nsh-base/src/color_picker/mod.rs`), so there is nothing to bind; ColorPicker is the value control. |
+| `focusFirstInvalid on NumberInput` | done | 23e-2 | NumberInput's ref focuses its text field in NSH 0.8.1 (`nsh-base/src/number_input.rs`, `NumberInputApi`), so typed digits reach it. The test follows that source and was changed in the NSH 0.7 move; it passes on 0.8.1. |
 
 ### form-core index exports (re-exported unchanged)
 
@@ -456,7 +456,7 @@ Every reactive read below is backed by a memo or a computed of a signal the comp
 
 ## Gates
 
-Run in `packages/nsh-form` on this worktree. Output is pasted in the report.
+Historical: these were run in the old `packages/nsh-form` layout. The current suite is in `examples/tsx-app`, and CI runs the same gates there.
 
 - `nsh check`: exit 0.
 - `nsh build`: exit 0, no `warn` line: `built App.tsx into .nsh/out (238.0 KB js, 768.6 KB bytecode, 66ms)`.

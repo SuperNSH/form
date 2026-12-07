@@ -1,5 +1,7 @@
 # Finish brief: nsh-form Rust
 
+> Historical: this brief was written for the pre-unification worktree layout. Current paths are `src/`, `tsx/`, `tests/`, and `examples/tsx-app/`; see [brief.md](brief.md).
+
 Read `docs/brief-finish-common.md` first. You own `crates/nsh-form/**` and `docs/parity-rust.md`, with the same `CARGO_TARGET_DIR` as before. The root `Cargo.lock` may change when you add a dependency.
 
 ## 1. Fine-grained state (do this first)

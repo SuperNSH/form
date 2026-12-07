@@ -1,5 +1,7 @@
 # Finish brief: nsh-form TypeScript
 
+> Historical: this brief was written for the pre-unification worktree layout. Current paths are `src/`, `tsx/`, `tests/`, and `examples/tsx-app/`; see [brief.md](brief.md).
+
 Read `docs/brief-finish-common.md` first. You own `packages/nsh-form/**` and `docs/parity-typescript.md`. Another agent owns `crates/`. Keep building on TanStack's own code, and write no validation, debounce or path logic of your own.
 
 ## 1. Fine-grained state (do this first)

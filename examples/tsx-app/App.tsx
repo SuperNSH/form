@@ -73,7 +73,7 @@ import {
   type StandardSchemaV1,
   toggleProps,
   useStore,
-} from "./src";
+} from "nsh-form";
 
 function show(error: unknown): string {
   return typeof error === "string" ? error : String((error as { message: string }).message);

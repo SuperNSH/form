@@ -1,15 +1,24 @@
 # nsh-form
 
-Forms for [Native Shell](https://nsh.dev) apps, based on [TanStack Form](https://tanstack.com/form/latest). If you know TanStack Form, you already know the names and how they behave, so its documentation is the main reference. NSH has no styled components, so this library owns behavior and your UI module owns the look.
+Forms for [Native Shell](https://nsh.dev) apps, in Rust and in TSX, following [TanStack Form](https://tanstack.com/form/latest). If you know TanStack Form, you already know the names and how they behave, so its documentation is the main reference. NSH has no styled components, so this library owns behavior and your UI module owns the look.
+
+What it does:
+
+- Form state, validation, async validation, array fields, groups and submission, with TanStack Form's option and state names.
+- Bindings for every value-holding control in `nsh/base`: input, number input, OTP, checkbox, switch, toggle, radio, select, combobox, slider, date picker, calendar, time field, color picker, editor and rich editor.
+- Fine-grained reactivity: a binding reruns only when the value it reads changes.
+- Rule helpers, Standard Schema validators, changed-value patches, diagnostics and saved drafts.
 
 There are two versions:
 
 | Version | Path | What it is | For |
 |---|---|---|---|
-| TypeScript package | `packages/nsh-form` | `@tanstack/form-core` 1.33.5, unchanged, with a thin NSH adapter | TSX apps, signed packages, anything with no Rust crate |
-| Rust crate | `crates/nsh-form` | A hand-written port of TanStack Form's behavior, in snake_case | Rust and Rust-with-TSX apps |
+| TypeScript | `tsx/` | `@tanstack/form-core` 1.33.5, unchanged, with a thin NSH adapter | TSX apps |
+| Rust | `src/` | A hand-written port of TanStack Form's behavior, in snake_case | Rust and Rust-with-TSX apps |
 
 ## Install
+
+Needs NSH 0.8.1 or later.
 
 For Rust apps:
 
@@ -17,22 +26,85 @@ For Rust apps:
 cargo add nsh-form
 ```
 
-The TypeScript package is not on npm. Link it as shown under [TypeScript](#typescript).
+The TypeScript package is not on npm. From a local checkout, add its `tsx/` directory as a path dependency:
 
-## Why two versions
-
-TSX runs on NSH's prebuilt runtime in QuickJS, and TanStack's JavaScript core runs there unmodified. The TypeScript package adds only what NSH needs: signals, components, and bindings for `nsh/base` controls.
-
-A Rust app cannot run that core, so the crate ports its behavior. It builds on [`gpui-form`](https://github.com/freeoxide/gpui-form)'s GPUI-free core, published as `freeoxide-gpui-form-core`: `FormState` for values and baseline, and `FieldPath` for names. The rest of `gpui-form` could not be reused, because `#[derive(GpuiForm)]` generates GPUI entities and widgets.
-
-Requires NSH 0.8.0.
-
-## TypeScript
-
-```sh
-mkdir -p node_modules && ln -s /path/to/nsh-form/packages/nsh-form node_modules/nsh-form
-(cd /path/to/nsh-form/packages/nsh-form && bun install --ignore-scripts)
+```json
+{
+  "dependencies": {
+    "nsh-form": { "path": "path/to/form/tsx" }
+  }
+}
 ```
+
+Then run `bun install` once in the form checkout, which installs its only dependency, `@tanstack/form-core` 1.33.5. The TypeScript import is `nsh-form`.
+
+The path points at `tsx/` because `nsh add` treats a path whose root is a Cargo crate as an NSH module and requires a `#[native_module]`. This crate is a plain library with no Rust-to-TSX bridge; the root `nsh.json` stays as crate metadata.
+
+## Try the demo
+
+The demo in `examples/demo` is a small sign-in form with live validation, reset and submit status. Open it on the web at https://supernsh.github.io/form/, or download a build of the latest `master`:
+
+| Platform | Download |
+|---|---|
+| macOS (Apple silicon) | [form-demo-macos-arm64.zip](https://github.com/SuperNSH/form/releases/latest/download/form-demo-macos-arm64.zip) |
+| macOS (Intel) | [form-demo-macos-x86_64.zip](https://github.com/SuperNSH/form/releases/latest/download/form-demo-macos-x86_64.zip) |
+| Linux x86_64 | [form-demo-linux-x86_64.tar.gz](https://github.com/SuperNSH/form/releases/latest/download/form-demo-linux-x86_64.tar.gz) |
+| Linux arm64 | [form-demo-linux-arm64.tar.gz](https://github.com/SuperNSH/form/releases/latest/download/form-demo-linux-arm64.tar.gz) |
+| Windows x86_64 | [form-demo-windows-x86_64.zip](https://github.com/SuperNSH/form/releases/latest/download/form-demo-windows-x86_64.zip) |
+| Windows arm64 | [form-demo-windows-arm64.zip](https://github.com/SuperNSH/form/releases/latest/download/form-demo-windows-arm64.zip) |
+| iOS simulator | [form-demo-ios-simulator.zip](https://github.com/SuperNSH/form/releases/latest/download/form-demo-ios-simulator.zip) |
+| Android (arm64) | [form-demo-android.apk](https://github.com/SuperNSH/form/releases/latest/download/form-demo-android.apk) |
+| Web (static site) | [form-demo-web.tar.gz](https://github.com/SuperNSH/form/releases/latest/download/form-demo-web.tar.gz) |
+
+- **macOS:** the app is signed ad hoc, not notarized, and needs macOS 14 or later. macOS quarantines what a browser downloads, so clear that before opening it: `xattr -dr com.apple.quarantine <the unzipped .app>`.
+- **iOS simulator:** an arm64 simulator build, so it needs Xcode with an iOS simulator runtime on an Apple silicon Mac. Unzip it and install it on a booted simulator with `xcrun simctl install booted <the unzipped .app>`, or drag the `.app` onto the simulator window.
+
+## Rust
+
+Add the crate to `Cargo.toml`:
+
+```toml
+[dependencies]
+nsh-form = "0.1"
+```
+
+```rust
+use nsh_base::input;
+use nsh_core::prelude::*;
+use nsh_form::{BindField, field, rules, use_form};
+
+#[derive(Clone, Default, PartialEq)]
+struct SignIn {
+    email: String,
+    password: String,
+}
+
+#[component]
+pub fn SignInForm() -> impl IntoElement {
+    let form = use_form(SignIn::default());
+    let email = field!(form, email)
+        .rule(rules::required("Enter your email"))
+        .rule(rules::email("That is not an email"));
+    let password = field!(form, password).rule(rules::min_length(8, "Too short"));
+
+    view()
+        .child(email.bind(input().placeholder("Email")))
+        .child(text(move || email.error().unwrap_or_default()))
+        .child(password.bind(input().masked(true).placeholder("Password")))
+        .child(text(move || password.error().unwrap_or_default()))
+        .child(text("Sign in").on_press(move || {
+            form.handle_submit(|values: SignIn| async move {
+                // Save the values. Return SubmitError::field("email", "…") to show a server error.
+                Ok(())
+            })
+        }))
+        .child(text(move || if form.is_submit_successful() { "Signed in" } else { "Not submitted" }))
+}
+```
+
+For form-level options, use `use_form_with(FormOptions::new(values))` and its builder: validators, listeners, `on_submit`, `persist` (behind the `persist` feature) and the async debounce settings. Rules are in `nsh_form::rules`; `phone` is behind the `phone` feature. Bindings cover the rest of `nsh/base`: `bind_number_input`, `bind_switch`, `bind_checkbox`, `bind_select`, `bind_combobox`, `bind_radio`, `bind_otp_input`, `bind_slider`, `bind_calendar`, `bind_date_picker`, `bind_time_field`, `bind_color_picker`, `bind_editor` and `bind_rich_editor`.
+
+## TSX
 
 ```tsx
 import { mount, Text, View } from "nsh";
@@ -75,46 +147,7 @@ function SignIn() {
 mount(SignIn);
 ```
 
-[`packages/nsh-form/README.md`](packages/nsh-form/README.md) covers async validation, array fields and `createFormHook`.
-
-## Rust
-
-```toml
-[dependencies]
-nsh-form = "0.1"
-```
-
-```rust
-use nsh_base::input;
-use nsh_core::prelude::*;
-use nsh_form::{BindField, SubmitError, field, rules, use_form};
-
-#[derive(Clone, Default, PartialEq)]
-struct SignIn {
-    email: String,
-    password: String,
-}
-
-#[component]
-pub fn SignInForm() -> impl IntoElement {
-    let form = use_form(SignIn::default());
-    let email = field!(form, email)
-        .rule(rules::required("Enter your email"))
-        .rule(rules::email("That is not an email"));
-    let password = field!(form, password).on_blur(|value, _| {
-        (value.len() < 8).then(|| "Too short".to_owned())
-    });
-    view()
-        .child(email.bind(input().placeholder("Email")))
-        .child(text(move || email.error().unwrap_or_default()))
-        .child(password.bind(input().masked(true)))
-        .child(text("Sign in").on_press(move || {
-            form.handle_submit(|values: SignIn| async move {
-                api::sign_in(values).await.map_err(|_| SubmitError::field("email", "Unknown account"))
-            })
-        }))
-}
-```
+[`docs/typescript.md`](docs/typescript.md) covers async validation, array fields, groups, `createFormHook`, every control binding and the changes/diagnostics helpers.
 
 ## The same concepts in both
 
@@ -126,7 +159,7 @@ pub fn SignInForm() -> impl IntoElement {
 | Form-level validators | `use_form_with(FormOptions)` | `validators` on `createForm` |
 | `handleSubmit` | `handle_submit`, `handle_submit_with_meta` | The same name |
 | `canSubmit`, `isSubmitting`, `isDirty` and the rest | Tracked methods: `can_submit()`, `is_submitting()`, `was_changed()` | `form.state`, `useStore`, `form.Subscribe` |
-| `form.Subscribe` | `form.select(\|state\| ..)` | The same name |
+| `form.Subscribe` | `form.select(selector)` | The same name |
 | Array fields | `array_field!(form, tags)`, then `push_value`, `remove_value` and so on | `pushFieldValue`, `field().pushValue` and so on |
 | Binding to controls (ours, not TanStack's) | `bind` and `bind_*` for number input, OTP, checkbox, switch, toggle, toggle item, radio, select, combobox, slider, date picker, calendar, time field, color picker, editor and rich editor | `inputProps` and `*Props` for the same controls |
 | Standard Schema | The `Schema<T>` and `AsyncSchema<T>` traits, and `parse_values_with_schema` | TanStack's own |
@@ -138,9 +171,19 @@ pub fn SignInForm() -> impl IntoElement {
 
 A failed submit moves focus to the first invalid field that has a bound input, in both versions.
 
+## Platforms
+
+This library is form state and validation, with no platform calls and no native module. It runs wherever NSH runs.
+
+| Platform | Status |
+|---|---|
+| macOS, Linux, Windows | Rust and TSX build and test in CI |
+| iOS, Android | Rust cross-checks and the TSX app builds in the demo matrix |
+| Web | The TSX demo builds and runs on the web; the Rust crate cross-checks for wasm |
+
 ## State
 
-Both versions follow NSH's rule that only the bindings that read a changed value run again. Typing in one field does not rerun a binding on another, and a binding on a field's value does not rerun when the field loses focus. Tests with run counters prove this: `crates/nsh-form/tests/fine_grained.rs` for Rust, and `packages/nsh-form/tests/fine_grained.test.tsx` for TypeScript.
+Both versions follow NSH's rule that only the bindings that read a changed value run again. Typing in one field does not rerun a binding on another, and a binding on a field's value does not rerun when the field loses focus. Tests with run counters prove this: `tests/fine_grained.rs` for Rust, and `examples/tsx-app/tests/fine_grained.test.tsx` for TypeScript.
 
 ## Where it differs from TanStack
 
@@ -148,7 +191,7 @@ Both versions follow NSH's rule that only the bindings that read a changed value
 
 - A row of an array field is keyed by index, because a field's name is fixed when its options are read.
 - `field()` is a view of the `FieldApi`, so `getInfo().instance` is not the same object as `field()`. Both share one `store`.
-- NSH 0.8.0 limits one control: `ColorField` holds no value, so bind the `ColorPicker` instead. Checked against the 0.8.0 source (`nsh-base`'s `color_picker/mod.rs`).
+- NSH 0.8.1 limits one control: `ColorField` holds no value, so bind the `ColorPicker` instead. Checked against the 0.8.1 source (`nsh-base`'s `color_picker/mod.rs`).
 - `restoreForm` makes the saved values the new defaults, so a restored draft doesn't read as changed.
 
 **Rust:** these are deliberate:
@@ -161,11 +204,27 @@ Both versions follow NSH's rule that only the bindings that read a changed value
 
 A fresh form with required fields reads as valid until a validator has run, in both versions. This is TanStack's behavior, and it changed the Rust crate's earlier `is_valid()`, which checked the rules on every read.
 
-`docs/parity-typescript.md` and `docs/parity-rust.md` list every TanStack and `gpui-form` name, with its status and the test that covers it. Rows marked `not applicable` say why.
+## Docs
 
-## Test
+- [`docs/brief.md`](docs/brief.md) — what the library is and the two-language architecture.
+- [`docs/decisions.md`](docs/decisions.md) — why the TypeScript package reuses TanStack, why the Rust crate ports it, and the layout choice.
+- [`docs/goals.md`](docs/goals.md) — the acceptance gates CI enforces.
+- [`docs/parity.md`](docs/parity.md) — the parity index, with links to the detailed Rust and TypeScript tables.
+- [`docs/typescript.md`](docs/typescript.md) — the TypeScript guide: async validation, arrays, groups, hooks and every control binding.
 
-```sh
-cargo test
-cd packages/nsh-form && nsh check && nsh build && nsh test
-```
+## Development
+
+Nothing builds on a developer's machine. Compile, test and package in CI, and read the results with `gh run`. `cargo fmt` is the only local command the repo expects.
+
+CI runs:
+
+- `cargo fmt --all -- --check`, Clippy with `-D warnings` over all targets and features, and the test suite on Linux, macOS and Windows.
+- The Rust example's Clippy and headless test.
+- `scripts/publish-crates.sh verify` and `scripts/check-nsh-add.sh`, which installs the packaged TSX nshm into a fresh app, checks the generated declaration, builds, and proves a misspelled import fails.
+- Clippy for iOS, the iOS simulator, Android and wasm.
+- `nsh check`, `nsh build` with no warnings and `nsh test` in `examples/tsx-app`, plus `nsh check` in `examples/demo`.
+- The demo packaged for nine targets on `master`, the `latest` release replaced, and the web build deployed to Pages.
+
+## License
+
+MIT, as in `LICENSE`.
