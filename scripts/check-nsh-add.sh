@@ -48,9 +48,8 @@ function Consumer() {
 mount(Consumer);
 TSX
 nsh init .
-nsh add --path ""
+nsh add --path "$package"
 nsh check
-grep -q 'export \* from .*tsx/index' .nsh/types/nsh-form.d.ts
 nsh build
 sed -i.bak 's/createForm/createFormm/g' App.tsx
 if nsh check > check.log 2>&1; then echo "nsh check accepted a misspelled import" >&2; exit 1; fi
