@@ -1,16 +1,20 @@
-# nsh-form
+# nsh-form TypeScript
 
 TanStack Form for Native Shell (NSH) TSX apps. This is `@tanstack/form-core` 1.33.5, unchanged, with a thin NSH adapter on top: `createForm`, `createField`, groups, bindings for every value-holding control in `nsh/base`, and `createFormHook`. The option names, state fields and behaviour are TanStack Form's. For the API, read the [TanStack Form docs](https://tanstack.com/form/latest); this README shows the NSH parts and the additions that come from gpui-form.
 
 ## Install
 
-This package is not on a registry yet. Link a checkout into the app's `node_modules`:
+This package is not on npm. Add a checkout's `tsx/` directory as a path dependency in the app's `nsh.json`:
 
-```sh
-mkdir -p node_modules && ln -s /path/to/nsh-form/packages/nsh-form node_modules/nsh-form
+```json
+{
+  "dependencies": {
+    "nsh-form": { "path": "path/to/form/tsx" }
+  }
+}
 ```
 
-Then import from `"nsh-form"`. Its only dependency, `@tanstack/form-core` 1.33.5, is installed with the checkout (`bun install` in `packages/nsh-form`).
+Then import from `"nsh-form"`. Its only dependency, `@tanstack/form-core` 1.33.5, is installed by running `bun install` once in the form checkout.
 
 ## A form with a field
 
@@ -239,7 +243,7 @@ const nameRules = ({ value }: { value: string }) =>
 
 ## Tests
 
-Tests run on a manual clock. Open an app with `open("../App.tsx", { clock: {} })`, then move time with `app.clock!.runFor(ms)`. The package's own tests are in `tests/`, and the screens they open are in `App.tsx`.
+Tests run on a manual clock. Open an app with `open("../App.tsx", { clock: {} })`, then move time with `app.clock!.runFor(ms)`. The suite is in `examples/tsx-app/tests/`, and the screens they open are in `examples/tsx-app/App.tsx`.
 
 ## Status
 
