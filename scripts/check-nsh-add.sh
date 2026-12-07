@@ -48,7 +48,7 @@ function Consumer() {
 mount(Consumer);
 TSX
 nsh init .
-nsh add --path "$package/tsx"
+nsh add --path ""
 nsh check
 grep -q 'export \* from .*tsx/index' .nsh/types/nsh-form.d.ts
 nsh build

@@ -8,7 +8,7 @@ Hard rules for humans and coding agents in this repo.
 - Docs read like a competent human wrote them: direct, concrete, no marketing filler.
 - Dead code is deleted. No speculative abstractions.
 - Keep the Rust and TypeScript versions' semantics the same. A behavior change lands in both, with a test in both.
-- The Rust crate is a plain library, not an NSH native module. The TSX package is a TSX nshm in `tsx/` because NSH requires a `#[native_module]` at a crate root; do not add an empty one to satisfy tooling.
+- The Rust crate is a plain library, not an NSH native module. The single root `nsh.json` exports the TSX package; do not add a nested package manifest.
 - Tests go through the UI on a manual clock. No real network and no real time.
 - Rust gates: `cargo fmt --all -- --check`, `cargo clippy -p nsh-form --all-targets --all-features -- -D warnings`, `cargo test -p nsh-form --all-features`, and the same in `examples/rust-app`.
 - TypeScript gates, from `examples/tsx-app`: `nsh check`, `nsh build`, `nsh test`; `nsh check` in `examples/demo`.

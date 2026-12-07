@@ -18,11 +18,11 @@ A name in the TanStack API either works the same way in both versions or is reco
 
 ### The TSX package is not on npm
 
-It is consumed as a TSX nshm from a checkout. The repository root has the `@tanstack/form-core` dependency and `bun.lock` so CI and local development can install it once. A consumer adds a path dependency to the checkout's `tsx/` directory; see the README.
+It is consumed as a TSX nshm from a checkout. The repository root has the `@tanstack/form-core` dependency and `bun.lock` so CI and local development can install it once. A consumer adds a path dependency to the checkout root; see the README.
 
-### The TSX nshm entry is `tsx/nsh.json`
+### One root `nsh.json` describes the package
 
-NSH treats a directory with a `Cargo.toml` as a Rust nshm and requires a `#[native_module]` at its crate root. This library has no Rust-to-TSX bridge, and adding an empty native module would link the whole Rust crate into every TSX app for no API. The TSX package is therefore its own nshm in `tsx/`, where there is no `Cargo.toml`. The root `nsh.json` still describes the crate's exports for packaging.
+`nsh.json` at the repository root exports `nsh-form` from `tsx/index.ts`. The TypeScript package and the Rust crate share that root manifest; there is no nested TSX manifest.
 
 ### NSH 0.8.1 is the pin
 

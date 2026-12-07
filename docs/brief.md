@@ -17,12 +17,12 @@ A Rust app cannot run that JavaScript core, so the crate ports its behavior. It 
 
 - `src/` — the Rust crate.
 - `tests/` — Rust integration tests, including the fine-grained reactivity tests.
-- `tsx/` — the TypeScript package. `tsx/nsh.json` is the TSX nshm entry; the repository root `nsh.json` describes the crate's package.
+- `tsx/` — the TypeScript package. The repository root `nsh.json` exports `nsh-form` from `tsx/index.ts`.
 - `examples/demo` — the user-facing demo.
 - `examples/tsx-app` — the TSX test app and suite.
 - `examples/rust-app` — the Rust example and headless test.
 
-The Rust crate is a plain library, not an NSH native module. The TSX package is a TSX nshm in `tsx/` because NSH requires a `#[native_module]` at a crate root, and this library has no Rust-to-TSX bridge.
+The Rust crate is a plain library, not an NSH native module. The single root `nsh.json` describes the package and its TypeScript export; this library has no Rust-to-TSX bridge.
 
 ## Versions
 

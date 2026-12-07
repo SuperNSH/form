@@ -4,12 +4,12 @@ TanStack Form for Native Shell (NSH) TSX apps. This is `@tanstack/form-core` 1.3
 
 ## Install
 
-This package is not on npm. Add a checkout's `tsx/` directory as a path dependency in the app's `nsh.json`:
+This package is not on npm. Add a checkout as a path dependency in the app's `nsh.json`:
 
 ```json
 {
   "dependencies": {
-    "nsh-form": { "path": "path/to/form/tsx" }
+    "nsh-form": { "path": "path/to/form" }
   }
 }
 ```

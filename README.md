@@ -31,7 +31,7 @@ The TypeScript package is not on npm. From a local checkout, add its `tsx/` dire
 ```json
 {
   "dependencies": {
-    "nsh-form": { "path": "path/to/form/tsx" }
+    "nsh-form": { "path": "path/to/form" }
   }
 }
 ```
