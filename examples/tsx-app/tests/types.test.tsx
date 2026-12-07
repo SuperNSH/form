@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { expect, test } from "nsh/test";
-import { createFieldGroup, createForm, createFormHook, createFormHookContexts, createFormGroup, inputProps, toggleProps } from "../src";
+import { createFieldGroup, createForm, createFormHook, createFormHookContexts, createFormGroup, inputProps, toggleProps } from "nsh-form";
 
 const form = createForm(() => ({ defaultValues: { address: { city: "" }, title: "", tags: [{ name: "a" }] } }));
 

@@ -1,6 +1,6 @@
 import { type JSX, mount, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { createForm, email, inputProps, minLength, required } from "../../packages/nsh-form/src";
+import { createForm, email, inputProps, minLength, required } from "nsh-form";
 
 type SignIn = { email: string; password: string };
 
