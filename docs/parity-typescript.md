@@ -173,7 +173,7 @@ Table 1 rows: 291. done: 146. not applicable: 145. not done: 0.
 | `richEditorProps` | done | b13, 23d-5, 23e-5 | The document is read with docJson; only the newest read is stored (revision). |
 | `focusFirstInvalid` | done | 23, 23b, 23e-1, 23e-3, 23e-4, 23e-5 | Focuses the first invalid field whose control has a focus method. |
 | `focus carry (form error survives the focus move)` | done | 23c, 23d-1 … 23d-5 | Every control that reports a blur keeps the form-level submit error. |
-| `mergeProps (adapter internal)` | not applicable | - | Not exported from src/index.ts; used by the adapter to merge props with live getters. |
+| `mergeProps (adapter internal)` | not applicable | - | Not exported from tsx/index.ts; used by the adapter to merge props with live getters. |
 
 ### Controls with no value to bind
 
@@ -360,7 +360,7 @@ Source: `~/fo/.refs/gpui-form/docs/form-feature-parity-plan.md`, sections 1 (eve
 | Typed field identifiers (flat) | `DeepKeys paths, typed names` | done | types, 16 | Wrong names are type errors. |
 | Per-field validation rules | `field validators` | done | 1, 2, 3, 21 | onChange, onBlur, onSubmit, onMount per field. |
 | Collect ALL errors per field | `field.state.meta.errors` | done | 3 | Every cause that fails is in errorMap; errors lists them all. |
-| Built-in validators: required, email, length, numeric range, non-empty | `required, email, minLength, maxLength, min, max` | done | gp1, gp5, gp6 | Plain validator functions in src/rules.ts. |
+| Built-in validators: required, email, length, numeric range, non-empty | `required, email, minLength, maxLength, min, max` | done | gp1, gp5, gp6 | Plain validator functions in tsx/rules.ts. |
 | Phone-number validation (parser-backed) | `not in TanStack` | not applicable | - | Needs a phone parser (libphonenumber-class) that is a new dependency. This package takes none. |
 | Localized error messages | `messages passed as strings` | not applicable | - | gpui-form uses Fluent through koruma. Messages here are the app's own strings; no localization dependency. |
 | Controlled-component integration escape hatch | `inputProps and the *Props helpers` | done | 1, b1–b13 | Each control has its own helper. |
@@ -424,13 +424,13 @@ Every reactive read below is backed by a memo or a computed of a signal the comp
 
 ## Fixes the tests forced
 
-1. `liveField` returned one accessor that read eleven store slices, so a `field().state.value` binding woke on a blur. Replaced by `reactiveState`: one memo per key, read through a view of the `FieldApi` whose `state` is replaced (`src/reactive.ts`, `src/createField.ts`). Test: fine_grained, both tests.
-2. Once `field()` became a view, the focus maps keyed by the field object stopped matching the `FieldApi` the form returns, so `focusFirstInvalid` could not find the input (23 and 23c failed). The maps are now keyed by the field's `store`, which the view and the `FieldApi` share (`src/bind.ts`). Tests: 23, 23c.
+1. `liveField` returned one accessor that read eleven store slices, so a `field().state.value` binding woke on a blur. Replaced by `reactiveState`: one memo per key, read through a view of the `FieldApi` whose `state` is replaced (`tsx/reactive.ts`, `tsx/createField.ts`). Test: fine_grained, both tests.
+2. Once `field()` became a view, the focus maps keyed by the field object stopped matching the `FieldApi` the form returns, so `focusFirstInvalid` could not find the input (23 and 23c failed). The maps are now keyed by the field's `store`, which the view and the `FieldApi` share (`tsx/bind.ts`). Tests: 23, 23c.
 3. A `getInfo().instance === field()` identity check in test 27 compared the `FieldApi` with the view. The check now compares the stores, and the difference is listed in Table 1. Test: 27.
 4. The groups (`createFieldGroup`, `createFormGroup`) now return views with reactive state, as `createField` does. Test: fine_grained (the same rule), 26, al4.
 5. Each control's helper now records its control for `focusFirstInvalid` and tracks focus and blur, so a focus move blurs any of them and the form error is carried back (23d-1 … 23d-5, 23e-1, 23e-3, 23e-4, 23e-5).
 6. `richEditorProps`: the rich editor's change event carries only a revision, so the document is read with `docJson()`, and a slower read is dropped by revision (b13).
-7. The group types were `any` and did not reject a wrong name or value type. They are now typed from the form, with `@ts-expect-error` proofs in `tests/types.test.tsx`. Two type errors surfaced while doing it (`form.FormGroup` and `withFieldGroup` generics), both fixed in `src/`.
+7. The group types were `any` and did not reject a wrong name or value type. They are now typed from the form, with `@ts-expect-error` proofs in `tests/types.test.tsx`. Two type errors surfaced while doing it (`form.FormGroup` and `withFieldGroup` generics), both fixed in `tsx/`.
 8. Test 23e-2 was first written as an expectation that typed digits reach a `NumberInput` after focus. On NSH 0.6.0 the `NumberInput` ref focused its wrapper, so the test asserted that limit; NSH 0.7.1 focuses the field, and the test now asserts that (see Table 1).
 
 ## Decisions
@@ -439,7 +439,7 @@ Every reactive read below is backed by a memo or a computed of a signal the comp
 - The `fields` option of `createFieldGroup` accepts a path (`"address"`) or a map (`{ town: "address.city" }`). Both are typed. `withFieldGroup` types its `fields` prop the same way (types test).
 - `createFieldGroup`'s returned object is the view with its extras, as the `FieldGroupApi` is in solid-form.
 - The validation logic for `onDynamic` is `revalidateLogic`: core runs `onDynamic` only when the logic adds it.
-- Aliases are `export const useForm = createForm` and so on, as `nsh-query` does for `createQuery` (`src/aliases.ts`).
+- Aliases are `export const useForm = createForm` and so on, as `nsh-query` does for `createQuery` (`tsx/aliases.ts`).
 - Helper names follow the control: `checkboxProps` and `switchProps` are `toggleProps` under their own names, because the three share the same props.
 - `saveForm` / `restoreForm` take the `Storage` as an argument with NSH's `Storage` as the default, so the test and any other store can be passed in. `restoreForm` makes the saved values the defaults, because TanStack has no "dirty draft" operation.
 

@@ -56,7 +56,7 @@ check() {
 
 bump() {
   python3 - "$1" "${CRATES[@]}" <<'PY'
-import json, re, sys
+import re, sys
 new, crates = sys.argv[1], sys.argv[2:]
 minor = ".".join(new.split(".")[:2])
 def edit(path, f):

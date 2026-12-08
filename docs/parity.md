@@ -13,6 +13,6 @@ Status words in both tables:
 
 ## Verified by CI
 
-Both suites run on every push and pull request. The Rust job runs `cargo test -p nsh-form --all-features`; the TypeScript job runs `nsh test` in `examples/tsx-app`; the Rust example runs its headless test. Every `done` row's named test is part of one of those runs. The package job also installs the packaged TSX nshm into a consumer app and checks the generated declarations.
+Both suites run on every push and pull request. The Rust job runs `cargo test -p nsh-form --all-features`; the TypeScript job runs `nsh test` in `examples/tsx-app`; the Rust example runs its headless test. Every `done` row's named test is part of one of those runs. The package job also installs the packaged TSX nshm into a consumer app, type-checks it, and builds it.
 
 The library is pure form state: there are no platform bridges, so there is no device-only half to leave unverified. The demo packaging job proves the nine targets compile; it does not add runtime behavior beyond what the tests exercise.
