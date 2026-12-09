@@ -200,11 +200,20 @@ export function colorPickerProps(field: FieldRef) {
 }
 
 export function editorProps(field: FieldRef) {
+  // The Editor reads its own text, passed back after newer keystrokes, as an
+  // edit, and the caret jumps. Pass back only texts it did not report (a
+  // reset, setFieldValue); for its own it keeps the text it has.
+  const reported = new Set<string>();
   return {
     get value(): string | null {
-      return field().state.value as string | null;
+      const value = field().state.value as string | null;
+      if (value !== null && reported.has(value)) return null;
+      reported.clear();
+      return value;
     },
     onChange(event: { value: string }) {
+      reported.add(event.value);
+      if (reported.size > 256) reported.delete(reported.values().next().value as string);
       field().handleChange(event.value);
     },
     ...focusHandlers(field),
