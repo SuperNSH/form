@@ -1,4 +1,4 @@
-export * from "@tanstack/form-core";
+export * from "./vendor/form-core/index.js";
 export {
   calendarProps,
   checkboxProps,

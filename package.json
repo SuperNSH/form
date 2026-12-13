@@ -9,9 +9,8 @@
   "exports": {
     ".": "./tsx/index.ts"
   },
-  "files": ["tsx"],
-  "repository": "https://github.com/SuperNSH/form",
-  "dependencies": {
-    "@tanstack/form-core": "1.33.5"
-  }
+  "files": [
+    "tsx"
+  ],
+  "repository": "https://github.com/SuperNSH/form"
 }

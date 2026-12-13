@@ -8,7 +8,7 @@ import {
   type FieldValidateOrFn,
   type FormAsyncValidateOrFn,
   type FormValidateOrFn,
-} from "@tanstack/form-core";
+} from "./vendor/form-core/index.js";
 import { type Accessor, cleanup, effect, type JSX, split } from "nsh";
 import { reactiveState } from "./reactive";
 import { useStore } from "./store";

@@ -18,11 +18,15 @@ A name in the TanStack API either works the same way in both versions or is reco
 
 ### The TSX package is not on npm
 
-It is consumed as a TSX nshm from a checkout. The repository root has the `@tanstack/form-core` dependency and `bun.lock` so CI and local development can install it once. A consumer adds a path dependency to the checkout's `tsx/` directory; see the README.
+It is consumed as a TSX nshm straight from the repository: `nsh add github:SuperNSH/form`, or `nsh add --path` on a checkout.
 
-### The TSX package is a TSX-only nshm in `tsx/`
+### TanStack is vendored in `tsx/vendor/`
 
-`nsh add` reads any path whose root has a `Cargo.toml` as an NSH module and requires a `#[native_module]` at the crate root. `nsh-form` is a plain Rust library with no Rust-to-TSX bridge, so the crate root cannot also be the TSX package. The TSX package is therefore its own nshm at `tsx/nsh.json`; the root `nsh.json` remains the crate's package metadata, exporting `tsx/index.ts`. This is a deliberate deviation from the spec's single-root-manifest layout, required by the crate's shape.
+NSH resolves an nshm's imports inside the nshm and has no `node_modules`, so a bare `@tanstack/...` import fails in a consumer's `nsh check` and `nsh build`. `scripts/vendor.mjs` copies the published ESM builds (`.js` and `.d.ts`) of `@tanstack/form-core` 1.33.5 with its dependencies `@tanstack/store`, `@tanstack/pacer-lite` and `@tanstack/devtools-event-client` into `tsx/vendor/`, rewrites their `@tanstack` imports to relative paths and writes `versions.json`. `@tanstack/pacer-lite`'s declarations import `AnyFunction` from `@tanstack/pacer`, which it does not depend on, so the script writes that one type into `pacer-lite/pacer-types.d.ts`. The adapter imports `./vendor/<package>/index.js`. The published builds are used instead of the sources because the sources do not type check under NSH's strict, DOM-free settings; the `.d.ts` files are skipped by `skipLibCheck`. To upgrade, change the pinned versions in the script, rerun it and commit the result.
+
+### The repository root is the TSX nshm
+
+The crate root has no `#[native_module]`, so NSH 0.9 reads the root `nsh.json` as a TSX-only nshm whose export is `tsx/index.ts`. A TSX or mixed app that adds it never compiles the Rust crate. Adding a `#[native_module]` would make every consumer build `nsh-form` and its Rust dependencies for nothing.
 
 ### NSH 0.9.0 is the pin
 

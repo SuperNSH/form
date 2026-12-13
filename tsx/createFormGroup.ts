@@ -1,4 +1,4 @@
-import { type DeepKeys, type DeepValue, FormGroupApi } from "@tanstack/form-core";
+import { type DeepKeys, type DeepValue, FormGroupApi } from "./vendor/form-core/index.js";
 import { type Accessor, cleanup, effect, type JSX, split } from "nsh";
 import type { FormWithExtras } from "./createForm";
 import type { GroupFieldValidators } from "./createFieldGroup";

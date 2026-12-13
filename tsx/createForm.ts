@@ -5,7 +5,7 @@ import {
   type FormOptions,
   type FormState,
   type FormValidateOrFn,
-} from "@tanstack/form-core";
+} from "./vendor/form-core/index.js";
 import { type Accessor, cleanup, effect, type JSX } from "nsh";
 import { Field, type FieldComponent } from "./createField";
 import { FormGroup, type FormGroupComponent } from "./createFormGroup";

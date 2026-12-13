@@ -1,4 +1,4 @@
-import type { AnyFormApi } from "@tanstack/form-core";
+import type { AnyFormApi } from "./vendor/form-core/index.js";
 import { type StorageModule, Storage } from "nsh";
 
 export function changedPaths(form: AnyFormApi): string[] {

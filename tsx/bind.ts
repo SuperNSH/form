@@ -1,4 +1,4 @@
-import type { AnyFieldApi, AnyFormApi } from "@tanstack/form-core";
+import type { AnyFieldApi, AnyFormApi } from "./vendor/form-core/index.js";
 import { type Accessor, untracked } from "nsh";
 
 export type FieldRef = Accessor<AnyFieldApi>;

@@ -1,4 +1,4 @@
-import type { AnyFieldApi, AnyFormApi, BaseFormOptions, DeepKeys, DeepKeysOfType, FieldApi, FormOptions } from "@tanstack/form-core";
+import type { AnyFieldApi, AnyFormApi, BaseFormOptions, DeepKeys, DeepKeysOfType, FieldApi, FormOptions } from "./vendor/form-core/index.js";
 import { type Accessor, type Component, context, type JSX, split } from "nsh";
 import { createFieldGroup, type FieldGroupExtras } from "./createFieldGroup";
 import { createForm, type FormWithExtras } from "./createForm";
