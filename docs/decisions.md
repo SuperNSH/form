@@ -28,9 +28,9 @@ NSH resolves an nshm's imports inside the nshm and has no `node_modules`, so a b
 
 The crate root has no `#[native_module]`, so NSH 0.9 reads the root `nsh.json` as a TSX-only nshm whose export is `tsx/index.ts`. A TSX or mixed app that adds it never compiles the Rust crate. Adding a `#[native_module]` would make every consumer build `nsh-form` and its Rust dependencies for nothing.
 
-### NSH 0.9.0 is the pin
+### NSH 0.10.0 is the pin
 
-The crate and its examples use the NSH 0.9.0 runtime and platform crates. The TSX package's `nsh.json` requires 0.9.0. CI installs NSH with the official installer. This keeps the Rust and TypeScript versions on one runtime and one set of generated declarations.
+The crate and its examples use the NSH 0.10.0 runtime and platform crates. The TSX package's `nsh.json` requires 0.10.0. CI installs NSH with the official installer. This keeps the Rust and TypeScript versions on one runtime and one set of generated declarations. The pin moved from 0.9.0 to 0.10.0 on 2026-12-18.
 
 ### No native module, no platform code
 
