@@ -1,6 +1,6 @@
 {
   "name": "nsh-form",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "nsh": ">=0.10.1",
   "exports": {
     "nsh-form": "index.ts"
