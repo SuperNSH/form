@@ -5,8 +5,8 @@ use nsh_core::element::create_root;
 use nsh_core::prelude::*;
 use nsh_engine::{Clock, EngineConfig, Root};
 use nsh_form::{
-    BindField, FormOptions, FormValidationResult, FormValidators, ValidationLogic, field,
-    use_form, use_form_with,
+    BindField, FormOptions, FormValidationResult, FormValidators, ValidationLogic, field, use_form,
+    use_form_with,
 };
 use nsh_testing::Headless;
 
