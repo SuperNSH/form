@@ -605,7 +605,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         }
         let generation = self.runtime.with(|runtime| runtime.persist_slot.restart());
         let form = *self;
-        let task = spawn(async move {
+        let task = self.spawn_owned(async move {
             timer(delay).await;
             if form
                 .runtime
@@ -616,6 +616,13 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         });
         self.runtime
             .with(|runtime| runtime.persist_slot.set_task(task));
+    }
+
+    pub(crate) fn spawn_owned<Fut>(&self, future: Fut) -> Spawned<()>
+    where
+        Fut: Future<Output = ()> + 'static,
+    {
+        self.owner.run(|| spawn(future))
     }
 
     fn write_saved(&self) {
@@ -1306,13 +1313,13 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
                 return;
             }
             self.submitting.set(true);
-            spawn(async move { form.succeed(values, save, targets).await });
+            self.spawn_owned(async move { form.succeed(values, save, targets).await });
             return;
         }
         self.submitting.set(true);
         let any_failed = report.form_error || report.fields.iter().any(|failed| *failed);
         let failed = report.fields;
-        spawn(async move {
+        self.spawn_owned(async move {
             form.run_submit_checks(causes, &targets, failed, any_failed, &values)
                 .await;
             if form.any_error_now() {
@@ -1371,7 +1378,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
                 }) as Pin<Box<dyn Future<Output = ()>>>);
             }
         }
-        let handles: Vec<Spawned<()>> = jobs.into_iter().map(spawn).collect();
+        let handles: Vec<Spawned<()>> = jobs.into_iter().map(|job| self.spawn_owned(job)).collect();
         for handle in handles {
             handle.await;
         }
@@ -1613,7 +1620,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         };
         let generation = self.begin_form_async(cause);
         let form = *self;
-        let task = spawn(async move {
+        let task = self.spawn_owned(async move {
             let result = job.await;
             form.finish_form_async(cause, generation, result);
         });
@@ -1638,7 +1645,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         }
         let generation = self.runtime.with(|runtime| runtime.listener_slot.restart());
         let form = *self;
-        let task = spawn(async move {
+        let task = self.spawn_owned(async move {
             timer(delay).await;
             if form
                 .runtime

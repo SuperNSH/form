@@ -96,6 +96,8 @@ pub fn SignInForm() -> impl IntoElement {
 }
 ```
 
+A form owns its work. `submit`, `submit_with_options`, async validation and debounced listeners run under the owner that was current when the form was created, not the owner current at the call site. Calling `submit` from a handler whose owner is later disposed, such as a tracked dynamic region that re-runs, still completes the submit. Create the form under an owner that lives as long as you need it.
+
 For form-level options, use `use_form_with(FormOptions::new(values))` and its builder: validators, listeners, `on_submit`, `persist` (behind the `persist` feature) and the async debounce settings. Rules are in `nsh_form::rules`; `phone` is behind the `phone` feature. Bindings cover the rest of `nsh/base`: `bind_number_input`, `bind_switch`, `bind_checkbox`, `bind_select`, `bind_combobox`, `bind_radio`, `bind_otp_input`, `bind_slider`, `bind_calendar`, `bind_date_picker`, `bind_time_field`, `bind_color_picker`, `bind_editor` and `bind_rich_editor`.
 
 ## TSX

@@ -1,11 +1,12 @@
 use std::time::{Duration, SystemTime};
 
 use nsh_base::input;
+use nsh_core::element::create_root;
 use nsh_core::prelude::*;
 use nsh_engine::{Clock, EngineConfig, Root};
 use nsh_form::{
     BindField, FormOptions, FormValidationResult, FormValidators, ValidationLogic, field,
-    use_form_with,
+    use_form, use_form_with,
 };
 use nsh_testing::Headless;
 
@@ -81,4 +82,32 @@ fn form_dynamic_async_reruns_after_a_submit_and_reports_on_the_form() {
     app.type_text("id:email", "used").unwrap();
     app.press("text:submit").unwrap();
     app.wait_for("text:form error email in use").unwrap();
+}
+
+#[component]
+pub fn TransientSubmitApp() -> impl IntoElement {
+    let form = use_form(Account::default());
+    let status = signal("idle".to_string());
+    view()
+        .child(text(move || format!("status {}", status.get())))
+        .child(text("submit").on_press(move || {
+            let (transient, ()) = create_root(|| {});
+            transient.run(|| {
+                form.submit(move |_: Account| async move {
+                    status.set("saved".to_string());
+                    Ok(())
+                });
+            });
+            transient.dispose();
+        }))
+        .child(text(move || format!("submitting {}", form.is_submitting())))
+        .child(text("ready"))
+}
+
+#[test]
+fn submit_completes_when_the_ambient_owner_is_disposed_before_the_first_poll() {
+    let mut app = start(Root::of::<TransientSubmitApp>());
+    app.press("text:submit").unwrap();
+    app.wait_for("text:status saved").unwrap();
+    app.wait_for("text:submitting false").unwrap();
 }

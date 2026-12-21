@@ -901,7 +901,7 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
         }
         let generation = inner.change_listener.borrow_mut().restart();
         let field = *self;
-        let task = spawn(async move {
+        let task = self.form.spawn_owned(async move {
             timer(delay).await;
             if field
                 .inner()
@@ -978,7 +978,7 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
         };
         let generation = self.begin_async(cause);
         let field = *self;
-        let task = spawn(async move {
+        let task = self.form.spawn_owned(async move {
             let answer = job.await;
             field.finish_async(cause, generation, answer);
         });
