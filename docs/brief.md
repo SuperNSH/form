@@ -26,7 +26,7 @@ The Rust crate is a plain library, not an NSH native module. `nsh add` treats a 
 
 ## Versions
 
-NSH 0.10.1 or later. The TypeScript package depends on `@tanstack/form-core` 1.33.5. The Rust crate depends on `freeoxide-gpui-form-core` 0.11.
+NSH 0.11.0 or later. The TypeScript package depends on `@tanstack/form-core` 1.33.5. The Rust crate depends on `freeoxide-gpui-form-core` 0.11.
 
 ## Status
 

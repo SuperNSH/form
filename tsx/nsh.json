@@ -1,7 +1,7 @@
 {
   "name": "nsh-form",
   "version": "0.3.1",
-  "nsh": ">=0.10.1",
+  "nsh": ">=0.11.0",
   "exports": {
     "nsh-form": "index.ts"
   }
