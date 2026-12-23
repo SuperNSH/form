@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.4.0] - 2026-12-24
+
+- Require NSH 0.11.0.
+
 ## [0.3.1] - 2026-12-21
 
 - `Form::submit`, `submit_with_options`, async validation and debounced listeners now run under the form's own owner. Before, a submit started from a handler whose owner was disposed before the task's first poll was cancelled and left `is_submitting()` true forever. Thanks to @DMouayad for the report and the analysis in [#3](https://github.com/SuperNSH/form/issues/3).
