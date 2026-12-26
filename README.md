@@ -59,7 +59,7 @@ Add the crate to `Cargo.toml`:
 
 ```toml
 [dependencies]
-nsh-form = "0.4"
+nsh-form = "0.5"
 ```
 
 ```rust
