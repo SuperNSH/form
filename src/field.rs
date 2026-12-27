@@ -1406,6 +1406,7 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> AnyField<H>
         }
         for layer in record.layers() {
             layer.change_listener.borrow_mut().cancel();
+            layer.blur_listener.borrow_mut().cancel();
         }
     }
 }

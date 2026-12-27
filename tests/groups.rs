@@ -316,6 +316,7 @@ pub fn SchemaKindsApp() -> impl IntoElement {
         .child(text(move || format!("nick[{}]", nick.errors().join("|"))))
         .child(text(move || format!("blurs {}", blurs.get())))
         .child(text("blur").on_press(move || nick.blur()))
+        .child(text("reset").on_press(move || form.reset()))
         .child(text("ready"))
 }
 
@@ -331,6 +332,10 @@ fn mount_and_async_schemas_validate_and_a_blur_listener_debounces() {
     assert!(app.shows("blurs 0"));
     settle(&mut app);
     assert!(app.shows("blurs 1"));
+    app.press("text:blur").unwrap();
+    app.press("text:reset").unwrap();
+    settle(&mut app);
+    assert!(app.shows("blurs 1"), "a reset drops the waiting listener");
 }
 
 #[component]
