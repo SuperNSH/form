@@ -4,7 +4,8 @@ use nsh_base::rich_editor::view::rich_editor;
 use nsh_base::{
     ColorChannel, ColorSpace, Date, DateTime, SelectEntry, SelectItem, SliderValue, TimeOfDay,
     calendar, checkbox, color_field, color_picker, color_slider, combobox, date_picker, editor,
-    input, number_input, otp_input, radio, select, slider, switch, time_field, toggle,
+    input, number_input, otp_input, radio, select, shortcut_input, slider, switch, time_field,
+    toggle,
 };
 use nsh_core::JsonValue;
 use nsh_core::prelude::*;
@@ -33,6 +34,9 @@ struct Values {
     time: Option<TimeOfDay>,
     swatch: Option<Hsla>,
     notes: Option<JsonValue>,
+    name: String,
+    keys: Option<SharedString>,
+    styles: Vec<String>,
 }
 
 fn probe<T: Clone + PartialEq + 'static>(
@@ -528,4 +532,72 @@ fn a_reset_replaces_the_rich_editor_document() {
         .unwrap()
         .to_owned();
     assert!(doc.contains("new") && !doc.contains("old"), "{doc}");
+}
+
+#[component]
+pub fn ChoiceReset() -> impl IntoElement {
+    let form = use_form(Values::default());
+    let flag = field!(form, flag);
+    let pick = field!(form, pick);
+    let name = field!(form, name);
+    let keys = field!(form, keys);
+    let styles = field!(form, styles);
+    view()
+        .child(flag.bind_checkbox(checkbox().accessibility_label("Terms").child(text("Terms"))))
+        .child(flag.bind_switch(switch().accessibility_label("Notify").child(text("Notify"))))
+        .child(flag.bind_toggle(toggle().accessibility_label("Bold").child(text("Bold"))))
+        .child(pick.bind_radio(
+            Some(SharedString::from("swift")),
+            radio().accessibility_label("Swift").child(text("Swift")),
+        ))
+        .child(styles.bind_toggle_item(
+            String::from("italic"),
+            toggle().accessibility_label("Italic").child(text("Italic")),
+        ))
+        .child(name.bind(input().test_id("name")))
+        .child(
+            keys.bind_shortcut_input(
+                shortcut_input()
+                    .test_id("keys")
+                    .h(px(40.0))
+                    .placeholder("Record"),
+            ),
+        )
+        .child(text("reset").on_press(move || form.reset()))
+        .child(text(move || format!("flag {}", flag.value())))
+        .child(text(move || {
+            format!("pick[{}]", pick.value().unwrap_or_default())
+        }))
+        .child(text(move || format!("styles {}", styles.value().len())))
+        .child(text(move || {
+            format!("keys[{}]", keys.value().unwrap_or_default())
+        }))
+        .child(text("ready"))
+}
+
+#[test]
+fn a_reset_returns_the_choice_controls_to_their_defaults() {
+    let mut app = start(Root::of::<ChoiceReset>());
+    for control in ["label:Terms", "label:Notify", "label:Bold"] {
+        app.press(control).unwrap();
+        app.wait_for("text:flag true").unwrap();
+        app.press("text:reset").unwrap();
+        app.wait_for("text:flag false").unwrap();
+    }
+    for _ in 0..2 {
+        app.press("label:Swift").unwrap();
+        app.wait_for("text:pick[swift]").unwrap();
+        app.press("label:Italic").unwrap();
+        app.wait_for("text:styles 1").unwrap();
+        app.press("id:keys").unwrap();
+        app.press_key("ctrl+k").unwrap();
+        app.wait_for("text:keys[ctrl+k]").unwrap();
+        app.type_text("id:name", "ab").unwrap();
+        app.press("text:reset").unwrap();
+        app.wait_for("text:pick[]").unwrap();
+        app.wait_for("text:styles 0").unwrap();
+        app.wait_for("text:keys[]").unwrap();
+        assert!(app.shows("Record"));
+        assert_eq!(app.screen().input_text("id:name").unwrap(), Some(""));
+    }
 }
