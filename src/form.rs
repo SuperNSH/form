@@ -1,5 +1,7 @@
 use std::any::Any;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
+use std::panic::Location;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::time::Duration;
@@ -7,7 +9,8 @@ use std::time::Duration;
 use gpui_form_core::{FieldPath, FormState, PathSegment};
 use nsh_core::prelude::*;
 
-use crate::field::{Access, AnyField, Field, Locate, access};
+use crate::array::Table;
+use crate::field::{Access, AnyField, Field, Id, Locate, Part, Record, access};
 use crate::listeners::{Callback, FormListeners};
 use crate::meta::{Entries, Entry, FieldInfo, FieldMeta, FieldMetaBase, Node, Signals, Slot};
 use crate::validation::{
@@ -384,6 +387,8 @@ pub struct Form<H: 'static> {
     pub(crate) owner: Owner,
     pub(crate) entries: Stored<Entries>,
     fields: Stored<Vec<Rc<dyn AnyField<H>>>>,
+    tables: Stored<HashMap<Id, Rc<Table<H>>>>,
+    loose: Stored<BTreeMap<String, ErrorMap>>,
     runtime: Stored<FormRuntime<H>>,
     last_root: Stored<Option<H>>,
     pub(crate) flags: FormSignals,
@@ -414,6 +419,7 @@ pub(crate) struct FormSignals {
     pub form_valid: Signal<bool>,
     pub can_submit: Signal<bool>,
     pub errors: Signal<ErrorMap>,
+    pub loose: Signal<Vec<(String, ErrorMap)>>,
     pub form_pending: Signal<bool>,
     pub last_error: Signal<Option<SubmitError>>,
 }
@@ -431,6 +437,7 @@ impl FormSignals {
             form_valid: signal(true),
             can_submit: signal(true),
             errors: signal(ErrorMap::default()),
+            loose: signal(Vec::new()),
             form_pending: signal(false),
             last_error: signal(None),
         }
@@ -450,6 +457,8 @@ pub fn use_form_with<H: Clone + PartialEq + 'static>(options: FormOptions<H>) ->
         owner: Owner::current(),
         entries: stored(Entries::new()),
         fields: stored(Vec::new()),
+        tables: stored(HashMap::new()),
+        loose: stored(BTreeMap::new()),
         runtime: stored(runtime),
         last_root: stored(None),
         flags: FormSignals::new(),
@@ -517,6 +526,7 @@ pub struct FormSnapshot<H> {
 pub struct AllErrors {
     pub form: ErrorMap,
     pub fields: Vec<(FieldPath, ErrorMap)>,
+    pub unmatched: Vec<(String, ErrorMap)>,
 }
 
 struct SyncReport {
@@ -526,6 +536,13 @@ struct SyncReport {
 
 fn is_within(path: &FieldPath, prefix: &FieldPath) -> bool {
     path.segments().starts_with(prefix.segments())
+}
+
+fn normalized(path: &str) -> String {
+    path.split(['.', '[', ']'])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(".")
 }
 
 fn default_meta() -> FieldMeta {
@@ -546,27 +563,109 @@ fn focus_first_invalid<H: 'static>(targets: &[Rc<dyn AnyField<H>>]) {
 }
 
 impl<H: Clone + PartialEq + 'static> Form<H> {
+    #[track_caller]
     pub fn field<T, G, M>(&self, path: &[&'static str], get: G, get_mut: M) -> Field<H, T>
     where
         T: Clone + PartialEq + 'static,
         G: Fn(&H) -> &T + 'static,
         M: Fn(&mut H) -> &mut T + 'static,
     {
-        let path = FieldPath::new(path);
-        let locate: Locate = Rc::new(move || Some(path.clone()));
-        self.register(access(get, get_mut), locate, None)
+        let id: Id = path.iter().copied().map(Part::Name).collect();
+        let field_path = FieldPath::new(path);
+        let locate: Locate = Rc::new(move || Some(field_path.clone()));
+        self.register(Location::caller(), id, access(get, get_mut), locate)
     }
 
     pub(crate) fn register<T: Clone + PartialEq + 'static>(
         &self,
+        site: &'static Location<'static>,
+        id: Id,
         access: Access<H, T>,
         locate: Locate,
-        shape: Option<fn(&T) -> usize>,
     ) -> Field<H, T> {
-        let field = self.owner.run(|| Field::new(*self, access, locate, shape));
+        let found = self
+            .registered()
+            .into_iter()
+            .filter(|field| field.id() == id)
+            .find_map(|field| field.record_any().downcast::<Record<H, T>>().ok());
+        if let Some(record) = found {
+            return self.owner.run(|| Field::handle(*self, record, site));
+        }
+        let record = Rc::new(Record::new(id, access, locate));
+        let field = self.owner.run(|| Field::handle(*self, record, site));
         self.fields.with(|fields| fields.push(Rc::new(field)));
+        self.adopt_loose(field.try_path());
         self.bump();
         field
+    }
+
+    pub(crate) fn table(&self, id: Id, make: impl FnOnce() -> Table<H>) -> Rc<Table<H>> {
+        self.tables
+            .with(|tables| tables.entry(id).or_insert_with(|| Rc::new(make())).clone())
+    }
+
+    fn adopt_loose(&self, path: Option<FieldPath>) {
+        let Some(path) = path else {
+            return;
+        };
+        let Some(errors) = self.loose.with(|loose| loose.remove(&path.to_string())) else {
+            return;
+        };
+        self.signals_for(&path);
+        self.entries.with(|entries| {
+            if let Some(node) = entries.get_mut(&path) {
+                node.entry.from_form = errors.over(&node.entry.from_form);
+            }
+        });
+    }
+
+    fn drop_missing_rows(&self) {
+        let tables: Vec<(Id, Rc<Table<H>>)> = self.tables.with(|tables| {
+            tables
+                .iter()
+                .map(|(id, table)| (id.clone(), table.clone()))
+                .collect()
+        });
+        for (id, table) in tables {
+            let Some(len) = self.state.with(|state| (table.len)(state.current())) else {
+                self.tables.with(|tables| tables.remove(&id));
+                continue;
+            };
+            let before = table.rows.borrow().keys.len();
+            table.rows.borrow_mut().sync(len);
+            if len < before
+                && let Some(prefix) = (table.locate)()
+            {
+                self.forget_rows_from(&prefix, len);
+            }
+        }
+        let gone: Vec<Rc<dyn AnyField<H>>> = self
+            .registered()
+            .into_iter()
+            .filter(|field| field.path().is_none())
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        for field in &gone {
+            field.cancel_all();
+        }
+        self.fields.with(|fields| {
+            fields.retain(|field| !gone.iter().any(|dead| dead.key() == field.key()));
+        });
+    }
+
+    fn forget_rows_from(&self, prefix: &FieldPath, len: usize) {
+        let depth = prefix.segments().len();
+        self.entries.with(|entries| {
+            for (path, node) in entries.iter_mut() {
+                if is_within(path, prefix)
+                    && matches!(path.segments().get(depth), Some(PathSegment::Index(row)) if *row >= len)
+                {
+                    node.entry = Entry::default();
+                }
+            }
+        });
     }
 
     pub(crate) fn bump(&self) {
@@ -577,6 +676,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
             self.last_root.with(|last| *last = Some(now));
         }
         batch(|| {
+            self.drop_missing_rows();
             for field in self.registered() {
                 field.publish();
             }
@@ -743,6 +843,11 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         }
         let errors = self.runtime.with(|runtime| runtime.errors.clone());
         let form_valid = errors.is_empty();
+        let loose = self.loose_errors();
+        fields_valid &= loose.is_empty();
+        mount_error |= loose
+            .iter()
+            .any(|(_, errors)| errors.get(ValidationCause::Mount).is_some());
         mount_error |= errors.get(ValidationCause::Mount).is_some();
         let attempts = self.attempts.get_untracked();
         let submitting = self.submitting.get_untracked();
@@ -765,6 +870,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         flags.form_valid.set(form_valid);
         flags.can_submit.set(can_submit);
         flags.errors.set(errors);
+        flags.loose.set(loose);
         flags.form_pending.set(form_pending);
     }
 
@@ -784,6 +890,15 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
                     sig,
                 })
                 .sig
+        })
+    }
+
+    fn loose_errors(&self) -> Vec<(String, ErrorMap)> {
+        self.loose.with(|loose| {
+            loose
+                .iter()
+                .map(|(path, errors)| (path.clone(), errors.clone()))
+                .collect()
         })
     }
 
@@ -965,6 +1080,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         AllErrors {
             form: self.error_map(),
             fields,
+            unmatched: self.flags.loose.get(),
         }
     }
 
@@ -1046,6 +1162,10 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         }
         self.fields.with(|fields| {
             fields.retain(|field| !doomed.iter().any(|gone| gone.key() == field.key()));
+        });
+        let gone = path.to_string();
+        self.loose.with(|loose| {
+            loose.retain(|key, _| key != &gone && !key.starts_with(&format!("{gone}.")));
         });
         self.entries.with(|entries| {
             for (own, node) in entries.iter_mut() {
@@ -1157,14 +1277,14 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
     }
 
     pub fn set_error(&self, error: SubmitError) {
-        let targets = self.registered();
-        self.apply_submit_error(error, &targets);
+        self.apply_submit_error(error);
     }
 
     pub fn clear_error(&self) {
         self.flags.last_error.set(None);
         self.runtime
             .with(|runtime| runtime.errors.set(ValidationCause::Server, None));
+        self.set_loose(ValidationCause::Server, &[]);
         self.bump();
     }
 
@@ -1188,6 +1308,13 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
             .iter()
             .map(|field| field.snapshot().errors().len())
             .sum::<usize>()
+            + self
+                .flags
+                .loose
+                .get()
+                .iter()
+                .map(|(_, errors)| errors.messages().len())
+                .sum::<usize>()
             + self.errors().len();
         let pending_validations = fields
             .iter()
@@ -1403,25 +1530,35 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
             }
             Err(error) => {
                 self.successful.set(false);
-                self.apply_submit_error(error, &targets);
+                self.apply_submit_error(error);
             }
         }
         self.bump();
         self.submitting.set(false);
     }
 
-    fn apply_submit_error(&self, error: SubmitError, targets: &[Rc<dyn AnyField<H>>]) {
+    fn apply_submit_error(&self, error: SubmitError) {
         self.flags.last_error.set(Some(error.clone()));
         if let Some(message) = error.form {
             self.runtime
                 .with(|runtime| runtime.errors.set(ValidationCause::Server, Some(message)));
         }
+        let records = self.registered();
         for (path, message) in error.fields {
-            let target = targets.iter().find(|field| {
-                field.path().map(|own| own.to_string()).as_deref() == Some(path.as_str())
-            });
-            if let Some(field) = target {
-                field.set_server(message);
+            let path = normalized(&path);
+            let target = records
+                .iter()
+                .find(|field| field.path().is_some_and(|own| own.to_string() == path));
+            match target {
+                Some(field) => field.set_server(message),
+                None => {
+                    self.loose.with(|loose| {
+                        loose
+                            .entry(path)
+                            .or_default()
+                            .set(ValidationCause::Server, Some(message));
+                    });
+                }
             }
         }
         self.bump();
@@ -1439,6 +1576,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
 
     fn any_error_now(&self) -> bool {
         self.registered().iter().any(|field| field.invalid())
+            || self.loose.with(|loose| !loose.is_empty())
             || self.runtime.with(|runtime| !runtime.errors.is_empty())
     }
 
@@ -1458,6 +1596,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
                 node.entry = Entry::default();
             }
         });
+        self.loose.with(BTreeMap::clear);
         self.runtime.with(|runtime| {
             runtime.errors = ErrorMap::default();
             for slot in runtime.slots.iter_mut() {
@@ -1499,13 +1638,41 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
     fn apply_form_result(&self, cause: ValidationCause, result: FormValidationResult) {
         self.runtime
             .with(|runtime| runtime.errors.set(cause, result.form.clone()));
+        let mut messages: Vec<(String, String)> = result
+            .fields
+            .into_iter()
+            .map(|(path, message)| (normalized(&path), message))
+            .collect();
+        let mut claimed = Vec::new();
         for field in self.registered() {
-            let message = field
-                .path()
-                .and_then(|path| result.field_message(&path.to_string()).map(str::to_owned));
+            let path = field.path().map(|path| path.to_string());
+            let message = path.as_deref().and_then(|path| {
+                messages
+                    .iter()
+                    .find(|(name, _)| name == path)
+                    .map(|(_, message)| message.clone())
+            });
+            claimed.extend(path);
             field.set_from_form(cause, message);
         }
+        messages.retain(|(path, _)| !claimed.contains(path));
+        self.set_loose(cause, &messages);
         self.bump();
+    }
+
+    fn set_loose(&self, cause: ValidationCause, messages: &[(String, String)]) {
+        self.loose.with(|loose| {
+            for errors in loose.values_mut() {
+                errors.set(cause, None);
+            }
+            for (path, message) in messages {
+                let errors = loose.entry(path.clone()).or_default();
+                if errors.get(cause).is_none() {
+                    errors.set(cause, Some(message.clone()));
+                }
+            }
+            loose.retain(|_, errors| !errors.is_empty());
+        });
     }
 
     pub(crate) fn run_event(
@@ -1684,7 +1851,22 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
 
     pub(crate) fn remap_rows(&self, prefix: &FieldPath, remap: impl Fn(usize) -> Option<usize>) {
         self.entries
-            .with(|entries| crate::meta::remap_rows(entries, prefix, remap));
-        self.bump();
+            .with(|entries| crate::meta::remap_rows(entries, prefix, &remap));
+        let head = format!("{prefix}.");
+        self.loose.with(|loose| {
+            *loose = std::mem::take(loose)
+                .into_iter()
+                .filter_map(|(path, errors)| {
+                    let Some(rest) = path.strip_prefix(&head) else {
+                        return Some((path, errors));
+                    };
+                    let (row, tail) = rest.split_at(rest.find('.').unwrap_or(rest.len()));
+                    let Ok(row) = row.parse::<usize>() else {
+                        return Some((path, errors));
+                    };
+                    remap(row).map(|row| (format!("{head}{row}{tail}"), errors))
+                })
+                .collect();
+        });
     }
 }

@@ -94,7 +94,7 @@ pub(crate) type Entries = HashMap<FieldPath, Node>;
 pub(crate) fn remap_rows<V>(
     entries: &mut HashMap<FieldPath, V>,
     prefix: &FieldPath,
-    remap: impl Fn(usize) -> Option<usize>,
+    remap: &impl Fn(usize) -> Option<usize>,
 ) {
     let depth = prefix.segments().len();
     let mut moves: Vec<(FieldPath, Option<FieldPath>)> = Vec::new();
