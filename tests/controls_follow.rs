@@ -8,14 +8,21 @@ use nsh_base::{
     toggle,
 };
 use nsh_core::JsonValue;
+use nsh_core::platform::{Idiom, Os};
 use nsh_core::prelude::*;
 use nsh_engine::{Clock, EngineConfig, Root};
 use nsh_form::{BindField, Field, field, rules, use_form};
 use nsh_testing::{DragOptions, Headless};
 
 fn start(root: Root) -> Headless {
+    start_on(root, Os::Ios, Idiom::Phone)
+}
+
+fn start_on(root: Root, os: Os, idiom: Idiom) -> Headless {
     let mut config = EngineConfig::new(root);
     config.clock = Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_767_258_000));
+    config.environment.os = os;
+    config.environment.idiom = idiom;
     let mut app = Headless::start(config).unwrap();
     app.wait_for("text:ready").unwrap();
     app
@@ -577,7 +584,7 @@ pub fn ChoiceReset() -> impl IntoElement {
 
 #[test]
 fn a_reset_returns_the_choice_controls_to_their_defaults() {
-    let mut app = start(Root::of::<ChoiceReset>());
+    let mut app = start_on(Root::of::<ChoiceReset>(), Os::Linux, Idiom::Desktop);
     for control in ["label:Terms", "label:Notify", "label:Bold"] {
         app.press(control).unwrap();
         app.wait_for("text:flag true").unwrap();

@@ -2,8 +2,8 @@ import { expect, open, test } from "nsh/test";
 import type { App } from "nsh/test";
 import { line, text } from "./support";
 
-function follow(screen: string, control = ""): Promise<App> {
-  return open("../Follow.tsx", { clock: {}, host: { params: { screen, control } } });
+function follow(screen: string, control = "", platform: "ios" | "linux" = "ios"): Promise<App> {
+  return open("../Follow.tsx", { platform, clock: {}, host: { params: { screen, control } } });
 }
 
 test("f1. every control takes focus on a failed submit and reports its blur", async () => {
@@ -131,7 +131,7 @@ test("f11. a failed step submit focuses its first invalid field", async () => {
 });
 
 test("f12. a shortcut input follows the form", async () => {
-  const app = await follow("shortcut");
+  const app = await follow("shortcut", "", "linux");
   await app.press("label:Shortcut");
   await app.keyboard.press("Control+k");
   expect(line(app, "keys ")).toBe("keys ctrl+k");
