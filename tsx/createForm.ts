@@ -12,6 +12,7 @@ import { FormGroup, type FormGroupComponent } from "./createFormGroup";
 import { focusFirstInvalid } from "./bind";
 import { mergeProps } from "./props";
 import { type StoreLike, subscribe, type SubscribeProps, useStore } from "./store";
+import { recheckAfterEdits } from "./submit";
 
 export type SubscribeComponent<TState> = <TSelected = TState>(
   props: SubscribeProps<TState, TSelected>,
@@ -206,6 +207,7 @@ export function createForm<
     TOnServer,
     TSubmitMeta
   >(withFocus());
+  recheckAfterEdits(api, () => api.state.values);
   cleanup(api.mount());
   effect(() => {
     api.update(withFocus());

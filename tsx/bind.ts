@@ -1,14 +1,13 @@
 import type { AnyFieldApi, AnyFormApi } from "./vendor/form-core/index.js";
-import { type Accessor, untracked } from "nsh";
+import { type Accessor, cleanup, effect, signal, untracked } from "nsh";
 
 export type FieldRef = Accessor<AnyFieldApi>;
 
 export type FocusRef = { focus(): void };
 
-const inputs = new WeakMap<object, FocusRef>();
+const inputs = new WeakMap<object, FocusRef[]>();
 const focused = new WeakMap<object, AnyFieldApi>();
 const carried = new WeakMap<object, unknown>();
-const latest = new WeakMap<object, number>();
 
 function focusHandlers(field: FieldRef) {
   return {
@@ -28,12 +27,74 @@ function focusHandlers(field: FieldRef) {
   };
 }
 
-function recordRef(field: FieldRef) {
-  return (node: FocusRef | null) => {
-    const store = untracked(field).store;
-    if (node) inputs.set(store, node);
-    else inputs.delete(store);
+function recordRef(field: FieldRef, focusable: (node: FocusRef) => FocusRef = (node) => node) {
+  let held: FocusRef | null = null;
+  let store: object | null = null;
+  const release = () => {
+    if (!store || !held) return;
+    const list = inputs.get(store);
+    const at = list?.indexOf(held) ?? -1;
+    if (at >= 0) list!.splice(at, 1);
+    held = null;
   };
+  cleanup(release);
+  return (node: FocusRef | null) => {
+    release();
+    if (!node) return;
+    store = untracked(field).store;
+    held = focusable(node);
+    const list = inputs.get(store);
+    if (list) list.push(held);
+    else inputs.set(store, [held]);
+  };
+}
+
+function withinHandlers(field: FieldRef) {
+  const { onFocus, onBlur } = focusHandlers(field);
+  return { onFocusIn: onFocus, onFocusOut: onBlur };
+}
+
+function pressableProps(field: FieldRef) {
+  return { ...withinHandlers(field), ref: recordRef(field) };
+}
+
+function compositeProps(field: FieldRef) {
+  const reachable = signal(false);
+  const { onFocusIn, onFocusOut } = withinHandlers(field);
+  const ref = recordRef(field, (node) => ({
+    focus() {
+      reachable.set(true);
+      node.focus();
+    },
+  }));
+  return {
+    get focusable(): boolean | undefined {
+      return reachable() ? true : undefined;
+    },
+    onFocusIn,
+    onFocusOut() {
+      reachable.set(false);
+      onFocusOut();
+    },
+    ref,
+  };
+}
+
+function kept<T>(read: () => T | null, empty: (last: T) => T): () => T | null {
+  let last: T | undefined;
+  return () => {
+    const value = read();
+    if (value !== null && value !== undefined) {
+      last = value;
+      return value;
+    }
+    return last === undefined ? null : empty(last);
+  };
+}
+
+function composite<T extends object>(field: FieldRef, props: T): T & ReturnType<typeof compositeProps> {
+  return Object.defineProperties(props, Object.getOwnPropertyDescriptors(compositeProps(field))) as T &
+    ReturnType<typeof compositeProps>;
 }
 
 export function inputProps(field: FieldRef) {
@@ -63,9 +124,13 @@ export function numberInputProps(field: FieldRef) {
 }
 
 export function otpInputProps(field: FieldRef) {
+  const value = kept(
+    () => field().state.value as string | null,
+    () => "",
+  );
   return {
     get value(): string | null {
-      return field().state.value as string | null;
+      return value();
     },
     onChange(event: { value: string }) {
       field().handleChange(event.value);
@@ -83,6 +148,7 @@ export function toggleProps(field: FieldRef) {
     onChange(event: { checked: boolean }) {
       field().handleChange(event.checked);
     },
+    ...pressableProps(field),
   };
 }
 
@@ -107,6 +173,7 @@ export function toggleButtonProps<T = string>(field: FieldRef, item?: T) {
       const next = event.pressed ? [...current.filter((v) => v !== item), item] : current.filter((v) => v !== item);
       owner.handleChange(next);
     },
+    ...pressableProps(field),
   };
 }
 
@@ -118,102 +185,63 @@ export function radioProps<T = string>(field: FieldRef, option: T) {
     onChange(event: { checked: boolean }) {
       if (event.checked) field().handleChange(option as never);
     },
+    ...pressableProps(field),
   };
 }
 
 export function selectProps<T = string | null>(field: FieldRef) {
-  return {
+  return composite(field, {
     get value(): T {
       return field().state.value as T;
     },
     onChange(event: { value: T }) {
       field().handleChange(event.value as never);
     },
-  };
+  });
 }
 
 export function comboboxProps(field: FieldRef) {
+  const value = kept(
+    () => field().state.value as string[] | null,
+    () => [],
+  );
   return {
     get value(): string[] | null {
-      return field().state.value as string[] | null;
+      return value();
     },
     onChange(event: { value: string[] }) {
       field().handleChange(event.value);
     },
-    ...focusHandlers(field),
+    ...pressableProps(field),
   };
 }
 
 export function sliderProps(field: FieldRef) {
+  const value = kept(
+    () => field().state.value as number | [number, number] | null,
+    (last) => (Array.isArray(last) ? ([-Number.MAX_VALUE, -Number.MAX_VALUE] as [number, number]) : -Number.MAX_VALUE),
+  );
   return {
     get value(): number | [number, number] | null {
-      return field().state.value as number | [number, number] | null;
+      return value();
     },
     onChange(event: { value: number | [number, number] }) {
       field().handleChange(event.value as never);
     },
+    ...pressableProps(field),
   };
 }
 
-export function datePickerProps(field: FieldRef) {
-  return {
-    get value(): string | [string | null, string | null] | null {
-      return field().state.value as string | [string | null, string | null] | null;
-    },
-    onChange(event: { value: string | [string | null, string | null] | null }) {
-      field().handleChange(event.value as never);
-    },
-  };
-}
-
-export function calendarProps(field: FieldRef) {
-  return {
-    get value(): string | [string | null, string | null] | null {
-      return field().state.value as string | [string | null, string | null] | null;
-    },
-    onChange(event: { value: string | [string | null, string | null] | null }) {
-      field().handleChange(event.value as never);
-    },
-  };
-}
-
-export function timeFieldProps(field: FieldRef) {
+export function shortcutInputProps(field: FieldRef) {
+  const value = kept(
+    () => field().state.value as string | null,
+    () => "",
+  );
   return {
     get value(): string | null {
-      return field().state.value as string | null;
+      return value();
     },
     onChange(event: { value: string }) {
-      field().handleChange(event.value);
-    },
-  };
-}
-
-export function colorPickerProps(field: FieldRef) {
-  return {
-    get value(): string | null {
-      return field().state.value as string | null;
-    },
-    onChange(event: { value: string }) {
-      field().handleChange(event.value);
-    },
-  };
-}
-
-export function editorProps(field: FieldRef) {
-  // The Editor reads its own text, passed back after newer keystrokes, as an
-  // edit, and the caret jumps. Pass back only texts it did not report (a
-  // reset, setFieldValue); for its own it keeps the text it has.
-  const reported = new Set<string>();
-  return {
-    get value(): string | null {
-      const value = field().state.value as string | null;
-      if (value !== null && reported.has(value)) return null;
-      reported.clear();
-      return value;
-    },
-    onChange(event: { value: string }) {
-      reported.add(event.value);
-      if (reported.size > 256) reported.delete(reported.values().next().value as string);
       field().handleChange(event.value);
     },
     ...focusHandlers(field),
@@ -221,42 +249,127 @@ export function editorProps(field: FieldRef) {
   };
 }
 
+export function datePickerProps(field: FieldRef) {
+  return composite(field, {
+    get value(): string | [string | null, string | null] | null {
+      return field().state.value as string | [string | null, string | null] | null;
+    },
+    onChange(event: { value: string | [string | null, string | null] | null }) {
+      field().handleChange(event.value as never);
+    },
+  });
+}
+
+export function calendarProps(field: FieldRef) {
+  return composite(field, {
+    get value(): string | [string | null, string | null] | null {
+      return field().state.value as string | [string | null, string | null] | null;
+    },
+    onChange(event: { value: string | [string | null, string | null] | null }) {
+      field().handleChange(event.value as never);
+    },
+  });
+}
+
+export function timeFieldProps(field: FieldRef) {
+  const value = kept(
+    () => field().state.value as string | null,
+    () => "00:00",
+  );
+  return composite(field, {
+    get value(): string | null {
+      return value();
+    },
+    onChange(event: { value: string }) {
+      field().handleChange(event.value);
+    },
+  });
+}
+
+export function colorPickerProps(field: FieldRef) {
+  const value = kept(
+    () => field().state.value as string | null,
+    () => "#000000",
+  );
+  return composite(field, {
+    get value(): string | null {
+      return value();
+    },
+    onChange(event: { value: string }) {
+      field().handleChange(event.value);
+    },
+  });
+}
+
+export function editorProps(field: FieldRef) {
+  const value = kept(
+    () => field().state.value as string | null,
+    () => "",
+  );
+  return {
+    get value(): string | null {
+      return value();
+    },
+    onChange(event: { value: string }) {
+      field().handleChange(event.value);
+    },
+    ...focusHandlers(field),
+    ref: recordRef(field),
+  };
+}
+
+type RichEditorRef = FocusRef & { docJson(): Promise<unknown>; setDocJson(doc: unknown): Promise<unknown> };
+
+const emptyDocument = { type: "doc", content: [{ type: "paragraph" }] };
+
 export function richEditorProps(field: FieldRef) {
+  let editor: RichEditorRef | null = null;
+  let seen: { value: unknown } | undefined;
+  let shownDoc: string | undefined;
+  let revision = 0;
+  const record = recordRef(field);
+  effect(() => {
+    const value = field().state.value as unknown;
+    if (seen && seen.value === value) return;
+    const first = seen === undefined;
+    seen = { value };
+    if (first || !editor) return;
+    if (value !== null && value !== undefined && JSON.stringify(value) === shownDoc) return;
+    const target = editor;
+    revision += 1;
+    void target.setDocJson(value ?? emptyDocument);
+    void target.docJson().then((doc) => {
+      shownDoc = JSON.stringify(doc);
+    });
+  });
   return {
     get content(): unknown {
       return field().state.value;
     },
     onChange() {
-      const owner = untracked(field);
-      const node = richEditors.get(owner.store);
-      if (!node) return;
-      const revision = (latest.get(owner.store) ?? 0) + 1;
-      latest.set(owner.store, revision);
-      void node.docJson().then((doc) => {
-        if (latest.get(owner.store) === revision) owner.handleChange(doc as never);
+      if (!editor) return;
+      const current = ++revision;
+      void editor.docJson().then((doc) => {
+        const text = JSON.stringify(doc);
+        if (current !== revision || text === shownDoc) return;
+        shownDoc = text;
+        seen = { value: doc };
+        untracked(field).handleChange(doc as never);
       });
     },
     ...focusHandlers(field),
-    ref: (node: (FocusRef & { docJson(): Promise<unknown> }) | null) => {
-      const store = untracked(field).store;
-      if (node) {
-        richEditors.set(store, node);
-        inputs.set(store, node);
-      } else {
-        richEditors.delete(store);
-        inputs.delete(store);
-      }
+    ref: (node: RichEditorRef | null) => {
+      editor = node;
+      record(node);
     },
   };
 }
 
-const richEditors = new WeakMap<object, FocusRef & { docJson(): Promise<unknown> }>();
-
-export function focusFirstInvalid(form: AnyFormApi): void {
-  for (const info of Object.values(form.fieldInfo)) {
-    const field = info?.instance as AnyFieldApi | null | undefined;
+export function focusFirstInvalid(form: AnyFormApi, only?: AnyFieldApi[]): void {
+  const fields = only ?? Object.values(form.fieldInfo).map((info) => info?.instance as AnyFieldApi | null | undefined);
+  for (const field of fields) {
     if (!field || field.state.meta.isValid) continue;
-    const node = inputs.get(field.store);
+    const node = inputs.get(field.store)?.[0];
     if (node) {
       const current = focused.get(form.store);
       if (current && current.store !== field.store && form.state.errorMap.onSubmit !== undefined) {

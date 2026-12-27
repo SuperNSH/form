@@ -13,6 +13,7 @@ export {
   radioProps,
   richEditorProps,
   selectProps,
+  shortcutInputProps,
   sliderProps,
   switchProps,
   timeFieldProps,
