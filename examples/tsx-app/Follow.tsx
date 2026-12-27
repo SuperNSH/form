@@ -58,8 +58,16 @@ const items = [
 ];
 
 const controls: Record<string, (field: () => AnyFieldApi) => JSX.Element> = {
-  checkbox: (field) => <Checkbox accessibilityLabel="Terms" {...checkboxProps(field)} />,
-  switch: (field) => <Switch accessibilityLabel="Notify" {...switchProps(field)} />,
+  checkbox: (field) => (
+    <Checkbox accessibilityLabel="Terms" {...checkboxProps(field)}>
+      <Text>Terms</Text>
+    </Checkbox>
+  ),
+  switch: (field) => (
+    <Switch accessibilityLabel="Notify" {...switchProps(field)}>
+      <Text>Notify</Text>
+    </Switch>
+  ),
   toggle: (field) => (
     <Toggle accessibilityLabel="Bold" {...toggleButtonProps(field)}>
       <Text>Bold</Text>
@@ -324,6 +332,23 @@ function StepScreen() {
   );
 }
 
+function SaveScreen() {
+  const form = createForm(() => ({
+    defaultValues: { name: "" },
+    onSubmit: () => new Promise<void>((done) => setTimeout(done, 1000)),
+  }));
+  return (
+    <View class="gap-2 p-4">
+      <form.Field name="name">{(field) => <Input accessibilityLabel="Name" {...inputProps(field)} />}</form.Field>
+      <form.Subscribe selector={(state) => !state.isDefaultValue}>{(dirty) => <Text>{`dirty ${dirty()}`}</Text>}</form.Subscribe>
+      <form.Subscribe selector={(state) => state.isSubmitSuccessful}>{(done) => <Text>{`done ${done()}`}</Text>}</form.Subscribe>
+      <Text role="button" onPress={() => form.handleSubmit()}>
+        Save
+      </Text>
+    </View>
+  );
+}
+
 function ShortcutScreen() {
   const form = createForm(() => ({ defaultValues: { keys: null as string | null } }));
   return (
@@ -366,6 +391,7 @@ const screens: Record<string, () => JSX.Element> = {
   draft: DraftScreen,
   rich: RichScreen,
   step: StepScreen,
+  save: SaveScreen,
   shortcut: ShortcutScreen,
   blur: BlurScreen,
   empty: EmptyScreen,
