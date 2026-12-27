@@ -149,6 +149,20 @@ pub fn PhoneApp() -> impl IntoElement {
 
 #[cfg(feature = "phone")]
 #[test]
+fn a_national_number_needs_a_region() {
+    let message =
+        |value: &str, check: &dyn Fn(&String, &()) -> Option<String>| check(&value.to_owned(), &());
+    let anywhere = rules::phone::<()>("bad phone");
+    let in_the_us = rules::phone_for::<()>(nsh_form::country::US, "bad phone");
+    assert!(message("(415) 555-0132", &anywhere).is_some());
+    assert_eq!(message("(415) 555-0132", &in_the_us), None);
+    assert_eq!(message("+1 415 555 0132", &in_the_us), None);
+    assert_eq!(message("", &in_the_us), None);
+    assert!(message("not a phone", &in_the_us).is_some());
+}
+
+#[cfg(feature = "phone")]
+#[test]
 fn phone_rule_uses_gpui_forms_phone_check() {
     let mut app = start(Root::of::<PhoneApp>());
     app.type_text("id:email", "not a phone").unwrap();

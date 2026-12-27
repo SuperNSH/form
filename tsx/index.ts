@@ -39,4 +39,22 @@ export {
 export { type StoreLike, type SubscribeProps, useStore } from "./store";
 export { useField, useFieldGroup, useForm, useFormGroup, useSelector } from "./aliases";
 export { changedPaths, diagnostics, patch, restoreForm, saveForm } from "./extras";
-export { email, max, maxLength, min, minLength, oneOf, pattern, required, type Rule, slug, url, uuid } from "./rules";
+export {
+  email,
+  matches,
+  max,
+  maxLength,
+  min,
+  minLength,
+  oneOf,
+  pattern,
+  range,
+  required,
+  requiredWhen,
+  type Rule,
+  signedNumber,
+  slug,
+  unsignedNumber,
+  url,
+  uuid,
+} from "./rules";

@@ -16,6 +16,8 @@ pub use form::{
     SubmitError, SubmitResult, form_options, use_form, use_form_with,
 };
 pub use gpui_form_core::FieldPath;
+#[cfg(feature = "phone")]
+pub use gpui_form_core::phone::country;
 pub use listeners::{FieldListeners, FormListeners, Listeners};
 pub use meta::FieldMeta;
 pub use schema::{AsyncSchema, Schema, SchemaIssue};
