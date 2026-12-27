@@ -145,21 +145,35 @@ jobs:
       - run: cargo clippy -p nsh-form --target ${{ matrix.target }} --all-features -- -D warnings
 
   typescript:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    name: ${{ matrix.os == 'ubuntu-latest' && 'typescript' || format('typescript ({0})', matrix.os) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: stable
       - name: Install Linux packages
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y $LINUX_PACKAGES
       - name: Install NSH
+        if: runner.os != 'Windows'
         run: |
           curl -fsSL https://nsh.dev/install.sh | sh
           echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install NSH
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          "$env:LOCALAPPDATA\nsh\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
       - name: Check, build and test the TSX example
+        shell: bash
         working-directory: examples/tsx-app
         run: |
           nsh check
@@ -311,7 +325,7 @@ jobs:
   publish-macos:
     name: publish the latest Apple builds
     needs: [publish, demo-macos]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: ${{ !cancelled() && needs.publish.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
