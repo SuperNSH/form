@@ -189,6 +189,10 @@ pub fn PersistApp() -> impl IntoElement {
         .child(url.bind(input().test_id("url")))
         .child(text(move || format!("url {}", url.value())))
         .child(text(move || format!("dirty {}", form.is_dirty())))
+        .child(text(move || {
+            format!("changed {}", form.changed_paths().len())
+        }))
+        .child(text("reset").on_press(move || form.reset()))
         .child(text("check").on_press(move || {
             *STORED.lock().unwrap() =
                 nsh_core::storage::Storage::get_item("gpui-form-persist-test").unwrap_or_default();
@@ -201,7 +205,14 @@ pub fn PersistApp() -> impl IntoElement {
 fn persist_restores_saved_values_and_saves_changes() {
     let mut app = start(Root::of::<PersistApp>());
     app.wait_for("text:url https://seeded.example").unwrap();
-    assert!(app.shows("dirty false"), "a loaded draft reads clean");
+    assert!(app.shows("dirty true"), "restored edits still count");
+    assert!(app.shows("changed 1"));
+    app.press("text:reset").unwrap();
+    assert!(app.shows("url"));
+    assert!(
+        app.shows("dirty false"),
+        "reset goes back to the app's defaults"
+    );
     app.clear("id:url").unwrap();
     app.type_text("id:url", "https://typed.example").unwrap();
     app.run_for(Duration::from_millis(400)).unwrap();
@@ -448,4 +459,154 @@ fn update_turns_persistence_on() {
     app.run_for(Duration::from_millis(400)).unwrap();
     app.press("text:check").unwrap();
     assert!(app.shows("saved true"));
+}
+
+#[cfg(feature = "persist")]
+const OLD_KEY: &str = "gpui-form-old-draft-test";
+
+#[cfg(feature = "persist")]
+const OLD_DRAFT: &str =
+    r#"{"user":"ada","password":"hunter2","cards":[{"name":"visa","cvv":"999"}],"blob":""}"#;
+
+#[cfg(feature = "persist")]
+#[component]
+pub fn OldDraftApp() -> impl IntoElement {
+    let seed = || {
+        let _ = nsh_core::storage::Storage::set_item(OLD_KEY, OLD_DRAFT);
+    };
+    seed();
+    let form = use_form_with(
+        FormOptions::new(Login::default())
+            .persist(OLD_KEY)
+            .omit(&["password", "cards.cvv"]),
+    );
+    let user = field!(form, user);
+    let stored = signal(String::new());
+    let read = move || {
+        let saved = nsh_core::storage::Storage::get_item(OLD_KEY).unwrap_or_default();
+        stored.set(saved);
+    };
+    view()
+        .child(user.bind(input().test_id("user")))
+        .child(text(move || {
+            let values = form.values();
+            let cvvs: String = values.cards.iter().map(|card| card.cvv.as_str()).collect();
+            format!("loaded {} [{}] [{cvvs}]", values.user, values.password)
+        }))
+        .child(text("check").on_press(read))
+        .child(text("save").on_press(move || {
+            form.save_values();
+            read();
+        }))
+        .child(text("seed").on_press(seed))
+        .child(text("restore").on_press(move || form.restore_values()))
+        .child(text(move || {
+            let saved = stored.get();
+            format!(
+                "stored {} secret {}",
+                saved.contains("ada"),
+                saved.contains("hunter2") || saved.contains("999")
+            )
+        }))
+        .child(text("ready"))
+}
+
+#[cfg(feature = "persist")]
+#[test]
+fn an_old_draft_loses_its_secrets_when_it_loads() {
+    let mut app = start(Root::of::<OldDraftApp>());
+    assert!(app.shows("loaded ada [] []"));
+    app.press("text:check").unwrap();
+    assert!(app.shows("stored true secret false"));
+    app.type_text("id:user", "m").unwrap();
+    app.press("text:save").unwrap();
+    assert!(app.shows("stored true secret false"));
+    app.press("text:seed").unwrap();
+    app.press("text:restore").unwrap();
+    assert!(app.shows("loaded ada [] []"));
+    app.press("text:save").unwrap();
+    assert!(app.shows("stored true secret false"));
+}
+
+#[cfg(feature = "persist")]
+const BOTH_KEY: &str = "gpui-form-both-test";
+
+#[cfg(feature = "persist")]
+#[component]
+pub fn DraftOverStateApp() -> impl IntoElement {
+    let _ = nsh_core::storage::Storage::set_item(
+        BOTH_KEY,
+        r#"{"url":"","slug":"drafted","uuid":"","newsletter":false,"email":""}"#,
+    );
+    let state = nsh_form::FormStateSnapshot::from_values(Site {
+        slug: String::from("given"),
+        ..Site::default()
+    });
+    let form = use_form_with(
+        FormOptions::new(Site::default())
+            .default_state(state)
+            .persist(BOTH_KEY),
+    );
+    let slug = field!(form, slug);
+    view()
+        .child(text(move || format!("slug {}", slug.value())))
+        .child(text("ready"))
+}
+
+#[cfg(feature = "persist")]
+#[test]
+fn a_draft_wins_over_a_default_state_set_before_it() {
+    let app = start(Root::of::<DraftOverStateApp>());
+    assert!(app.shows("slug drafted"));
+}
+
+#[cfg(feature = "persist")]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+enum Role {
+    #[default]
+    Guest,
+    Admin,
+}
+
+#[cfg(feature = "persist")]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Seat {
+    role: Role,
+}
+
+#[cfg(feature = "persist")]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Office {
+    seats: Vec<Seat>,
+}
+
+#[cfg(feature = "persist")]
+#[component]
+pub fn OfficeApp() -> impl IntoElement {
+    const KEY: &str = "gpui-form-office-test";
+    nsh_core::storage::Storage::remove_item(KEY);
+    let form = use_form_with(
+        FormOptions::new(Office::default())
+            .persist(KEY)
+            .omit(&["seats.role"]),
+    );
+    let seats = nsh_form::array_field!(form, seats);
+    view()
+        .child(text("add").on_press(move || {
+            seats.push_value(Seat { role: Role::Admin });
+            form.save_values();
+        }))
+        .child(text(move || {
+            format!("failed {}", form.persist_error().is_some())
+        }))
+        .child(text("ready"))
+}
+
+#[cfg(feature = "persist")]
+#[test]
+fn a_draft_that_could_not_be_read_back_is_reported() {
+    let mut app = start(Root::of::<OfficeApp>());
+    assert!(app.shows("failed false"));
+    app.press("text:add").unwrap();
+    assert!(app.shows("failed true"));
 }

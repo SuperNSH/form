@@ -195,7 +195,7 @@ impl<H: 'static> FormValidators<H> {
     }
 }
 
-pub(crate) type Loader<H> = Rc<dyn Fn() -> Option<H>>;
+pub(crate) type Loader<H> = Rc<dyn Fn(&H, &[String]) -> Option<H>>;
 
 pub(crate) struct FormRuntime<H: 'static> {
     defaults: H,
@@ -251,6 +251,7 @@ pub struct FormOptions<H> {
     persist_hook: Option<Persist<H>>,
     omit: Vec<String>,
     restore_hook: Option<Loader<H>>,
+    load_draft: bool,
     persist_debounce: Duration,
     default_state: Option<FormStateSnapshot<H>>,
     transform: Option<StateTransform<H>>,
@@ -273,6 +274,7 @@ impl<H: 'static> FormOptions<H> {
             persist_hook: None,
             omit: Vec::new(),
             restore_hook: None,
+            load_draft: false,
             persist_debounce: Duration::from_millis(300),
             default_state: None,
             transform: None,
@@ -291,6 +293,7 @@ impl<H: 'static> FormOptions<H> {
 
     pub fn default_state(mut self, state: FormStateSnapshot<H>) -> Self {
         self.default_state = Some(state);
+        self.load_draft = false;
         self
     }
 
@@ -308,16 +311,11 @@ impl<H: 'static> FormOptions<H> {
         H: Clone + serde::Serialize + serde::de::DeserializeOwned,
     {
         let key = key.into();
-        let saved = nsh_core::storage::Storage::get_item(&key)
-            .and_then(|saved| serde_json::from_str::<H>(&saved).ok());
-        if let Some(values) = saved {
-            self.default_values = values;
-        }
         let load_key = key.clone();
-        self.restore_hook = Some(Rc::new(move || {
-            nsh_core::storage::Storage::get_item(&load_key)
-                .and_then(|saved| serde_json::from_str::<H>(&saved).ok())
+        self.restore_hook = Some(Rc::new(move |defaults: &H, omit: &[String]| {
+            load_draft(&load_key, defaults, omit)
         }));
+        self.load_draft = true;
         self.persist_hook = Some(Rc::new(
             move |values: &H, defaults: &H, omit: &[String]| -> Result<(), String> {
                 let text = saved_text(values, defaults, omit).map_err(|error| error.to_string())?;
@@ -393,14 +391,20 @@ impl<H: 'static> FormOptions<H> {
         self
     }
 
-    fn into_parts(self) -> (FormStateSnapshot<H>, FormRuntime<H>)
+    fn into_parts(self) -> (FormStateSnapshot<H>, FormRuntime<H>, bool)
     where
         H: Clone,
     {
-        let initial = match self.default_state {
-            Some(saved) => saved,
-            None => FormStateSnapshot::from_values(self.default_values.clone()),
-        };
+        let draft = self
+            .restore_hook
+            .as_ref()
+            .filter(|_| self.load_draft)
+            .and_then(|load| load(&self.default_values, &self.omit));
+        let given = draft.is_some() || self.default_state.is_some();
+        let initial = draft
+            .map(FormStateSnapshot::from_values)
+            .or(self.default_state)
+            .unwrap_or_else(|| FormStateSnapshot::from_values(self.default_values.clone()));
         let initial = match &self.transform {
             Some(transform) => transform(initial),
             None => initial,
@@ -431,7 +435,7 @@ impl<H: 'static> FormOptions<H> {
             listener_slot: Slot::default(),
             blur_listener_slot: Slot::default(),
         };
-        (initial, runtime)
+        (initial, runtime, given)
     }
 }
 
@@ -519,7 +523,7 @@ pub fn use_form<H: Clone + PartialEq + 'static>(initial: H) -> Form<H> {
 }
 
 pub fn use_form_with<H: Clone + PartialEq + 'static>(options: FormOptions<H>) -> Form<H> {
-    let (initial, runtime) = options.into_parts();
+    let (initial, runtime, _) = options.into_parts();
     let mut state = FormState::new(runtime.defaults.clone());
     state.replace_current(initial.values.clone());
     let form = Form {
@@ -610,21 +614,49 @@ fn is_within(path: &FieldPath, prefix: &FieldPath) -> bool {
 }
 
 #[cfg(feature = "persist")]
-fn saved_text<H: serde::Serialize>(
-    values: &H,
-    defaults: &H,
-    omit: &[String],
-) -> serde_json::Result<String> {
+fn saved_text<H>(values: &H, defaults: &H, omit: &[String]) -> serde_json::Result<String>
+where
+    H: serde::Serialize + serde::de::DeserializeOwned,
+{
     if omit.is_empty() {
         return serde_json::to_string(values);
     }
     let mut saved = serde_json::to_value(values)?;
+    leave_out(&mut saved, defaults, omit)?;
+    H::deserialize(&saved)?;
+    serde_json::to_string(&saved)
+}
+
+#[cfg(feature = "persist")]
+fn load_draft<H>(key: &str, defaults: &H, omit: &[String]) -> Option<H>
+where
+    H: serde::Serialize + serde::de::DeserializeOwned,
+{
+    let saved = nsh_core::storage::Storage::get_item(key)?;
+    if omit.is_empty() {
+        return serde_json::from_str(&saved).ok();
+    }
+    let mut draft: serde_json::Value = serde_json::from_str(&saved).ok()?;
+    let stored = draft.clone();
+    leave_out(&mut draft, defaults, omit).ok()?;
+    if draft != stored {
+        let _ = nsh_core::storage::Storage::set_item(key.to_owned(), draft.to_string());
+    }
+    serde_json::from_value(draft).ok()
+}
+
+#[cfg(feature = "persist")]
+fn leave_out<H: serde::Serialize>(
+    saved: &mut serde_json::Value,
+    defaults: &H,
+    omit: &[String],
+) -> serde_json::Result<()> {
     let defaults = serde_json::to_value(defaults)?;
     for path in omit {
         let parts: Vec<&str> = path.split('.').collect();
-        omit_path(&mut saved, Some(&defaults), &parts);
+        omit_path(saved, Some(&defaults), &parts);
     }
-    serde_json::to_string(&saved)
+    Ok(())
 }
 
 #[cfg(feature = "persist")]
@@ -948,8 +980,11 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
 
     pub fn restore_values(&self) {
         self.runtime.with(|runtime| runtime.persist_slot.cancel());
-        let loader = self.runtime.with(|runtime| runtime.restore.clone());
-        let Some(values) = loader.and_then(|load| load()) else {
+        let loader = self.runtime.with(|runtime| {
+            let load = runtime.restore.clone()?;
+            Some((load, runtime.defaults.clone(), runtime.omit.clone()))
+        });
+        let Some(values) = loader.and_then(|(load, defaults, omit)| load(&defaults, &omit)) else {
             return;
         };
         self.runtime
@@ -1001,8 +1036,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
 
     pub fn update(&self, options: FormOptions<H>) {
         let untouched = !self.flags.touched.get_untracked();
-        let state = options.default_state.clone();
-        let (initial, settings) = options.into_parts();
+        let (initial, settings, given) = options.into_parts();
         if untouched
             && self
                 .runtime
@@ -1013,7 +1047,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
                 .with(|current| *current = FormState::new(defaults));
         }
         self.runtime.with(|runtime| runtime.take_settings(settings));
-        if untouched && state.is_some() {
+        if untouched && given {
             self.state
                 .with(|current| current.replace_current(initial.values.clone()));
             self.restore_extras(&initial);
