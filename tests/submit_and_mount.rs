@@ -86,6 +86,35 @@ fn an_edit_during_the_save_stays_dirty() {
 }
 
 #[component]
+pub fn ResetInSaveApp() -> impl IntoElement {
+    let form = use_form(Account::default());
+    let name = field!(form, name);
+    view()
+        .child(name.bind(input().test_id("name")))
+        .child(text("submit").on_press(move || {
+            form.submit(move |_: Account| async move {
+                form.reset();
+                Ok(())
+            })
+        }))
+        .child(text(move || format!("dirty {}", form.is_dirty())))
+        .child(text(move || {
+            format!("done {}", form.is_submit_successful())
+        }))
+        .child(text("ready"))
+}
+
+#[test]
+fn a_reset_by_the_save_leaves_the_form_clean() {
+    let mut app = start(Root::of::<ResetInSaveApp>());
+    app.type_text("id:name", "a").unwrap();
+    app.press("text:submit").unwrap();
+    app.wait_for("text:done true").unwrap();
+    assert!(app.shows("dirty false"));
+    assert_eq!(app.screen().input_text("id:name").unwrap(), Some(""));
+}
+
+#[component]
 pub fn DebouncedSubmitApp() -> impl IntoElement {
     let form = use_form(Account::default());
     field!(form, name).async_rule(Duration::from_secs(600), |_: String| async { None });

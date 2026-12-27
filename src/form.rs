@@ -206,6 +206,7 @@ pub(crate) struct FormRuntime<H: 'static> {
     persist_slot: Slot,
     last_saved: Option<H>,
     persist_writes: usize,
+    baseline_moves: u64,
     form_id: String,
     default_meta: Option<Rc<dyn Any>>,
     validators: FormValidators<H>,
@@ -419,6 +420,7 @@ impl<H: 'static> FormOptions<H> {
             persist_slot: Slot::default(),
             last_saved,
             persist_writes: 0,
+            baseline_moves: 0,
             form_id: self.form_id,
             default_meta: self.default_meta,
             validators: self.validators,
@@ -1045,6 +1047,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
             let defaults = settings.defaults.clone();
             self.state
                 .with(|current| *current = FormState::new(defaults));
+            self.note_baseline_move();
         }
         self.runtime.with(|runtime| runtime.take_settings(settings));
         if untouched && given {
@@ -1320,6 +1323,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
     }
 
     pub fn reset(&self) {
+        self.note_baseline_move();
         self.state.with(FormState::reset_to_baseline);
         self.clear_feedback();
         self.attempts.set(0);
@@ -1327,6 +1331,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
     }
 
     pub fn mark_saved(&self) {
+        self.note_baseline_move();
         self.state.with(FormState::sync_baseline);
         self.bump();
     }
@@ -1336,6 +1341,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
     }
 
     pub fn reset_with(&self, values: H) {
+        self.note_baseline_move();
         self.state.with(|state| *state = FormState::new(values));
         self.clear_feedback();
         self.attempts.set(0);
@@ -1659,6 +1665,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
 
         let targets = self.registered();
         let values = self.values_untracked();
+        let baseline_moves = self.baseline_moves();
         let causes = self.causes(Event::Submit);
         let report = self.run_sync(&causes, &targets);
         let always = self.runs_async_always();
@@ -1678,7 +1685,9 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
                 return;
             }
             self.submitting.set(true);
-            self.spawn_owned(async move { form.succeed(values, save, targets).await });
+            self.spawn_owned(
+                async move { form.succeed(values, save, targets, baseline_moves).await },
+            );
             return;
         }
         self.submitting.set(true);
@@ -1693,7 +1702,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
                 form.reject(&targets, &values);
                 return;
             }
-            form.succeed(values, save, targets).await;
+            form.succeed(values, save, targets, baseline_moves).await;
         });
     }
 
@@ -1757,7 +1766,13 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         rejected.get()
     }
 
-    async fn succeed(self, values: H, save: SaveFn<H>, targets: Vec<Rc<dyn AnyField<H>>>) {
+    async fn succeed(
+        self,
+        values: H,
+        save: SaveFn<H>,
+        targets: Vec<Rc<dyn AnyField<H>>>,
+        baseline_moves: u64,
+    ) {
         for field in &targets {
             field.fire_submit();
         }
@@ -1770,7 +1785,9 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         let outcome = save(values.clone()).await;
         match outcome {
             Ok(()) => {
-                self.state.with(FormState::sync_baseline);
+                if self.baseline_moves() == baseline_moves {
+                    self.save_baseline(values);
+                }
                 self.succeeded.set(true);
                 self.successful.set(true);
             }
@@ -1781,6 +1798,23 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         }
         self.bump();
         self.submitting.set(false);
+    }
+
+    fn baseline_moves(&self) -> u64 {
+        self.runtime.with(|runtime| runtime.baseline_moves)
+    }
+
+    fn note_baseline_move(&self) {
+        self.runtime.with(|runtime| runtime.baseline_moves += 1);
+    }
+
+    fn save_baseline(&self, saved: H) {
+        self.state.with(|state| {
+            let edited = state.current().clone();
+            state.replace_current(saved);
+            state.sync_baseline();
+            state.replace_current(edited);
+        });
     }
 
     fn apply_submit_error(&self, error: SubmitError) {
