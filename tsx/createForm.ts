@@ -10,6 +10,7 @@ import { type Accessor, cleanup, effect, type JSX } from "nsh";
 import { Field, type FieldComponent } from "./createField";
 import { FormGroup, type FormGroupComponent } from "./createFormGroup";
 import { focusFirstInvalid } from "./bind";
+import { keepDefaults } from "./extras";
 import { mergeProps } from "./props";
 import { type StoreLike, subscribe, type SubscribeProps, useStore } from "./store";
 import { recheckAfterEdits } from "./submit";
@@ -207,10 +208,13 @@ export function createForm<
     TOnServer,
     TSubmitMeta
   >(withFocus());
+  keepDefaults(api, api.options.defaultValues);
   recheckAfterEdits(api, () => api.state.values);
   cleanup(api.mount());
   effect(() => {
-    api.update(withFocus());
+    const options = withFocus();
+    keepDefaults(api, options.defaultValues);
+    api.update(options);
   });
 
   const extended = api as unknown as FormWithExtras<

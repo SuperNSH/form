@@ -37,6 +37,7 @@ import {
   radioProps,
   range,
   requiredWhen,
+  restoreForm,
   richEditorProps,
   saveForm,
   selectProps,
@@ -340,6 +341,7 @@ function DraftScreen() {
   const form = createForm(() => ({
     defaultValues: { user: "ada", password: "", cards: [] as { name: string; cvv: string }[] },
   }));
+  const omit = ["password", "cards.cvv"];
   const fill = () => {
     form.setFieldValue("password", "hunter2");
     form.setFieldValue("cards", [{ name: "visa", cvv: "999" }]);
@@ -349,9 +351,13 @@ function DraftScreen() {
       <Text role="button" onPress={fill}>
         Fill
       </Text>
-      <Text role="button" onPress={() => void saveForm(form, "secret", Storage, { omit: ["password", "cards.cvv"] })}>
+      <Text role="button" onPress={() => void saveForm(form, "secret", Storage, { omit })}>
         Save
       </Text>
+      <Text role="button" onPress={() => void restoreForm(form, "secret", Storage, { omit })}>
+        Restore
+      </Text>
+      <form.Subscribe selector={(state) => JSON.stringify(state.values)}>{(values) => <Text>{`values ${values()}`}</Text>}</form.Subscribe>
     </View>
   );
 }

@@ -151,3 +151,19 @@ test("f13. a saved draft leaves out the secrets", async () => {
     cards: [{ name: "visa", cvv: "" }],
   });
 });
+
+test("f14. an old draft loses its secrets when it is restored", async () => {
+  const app = await open("../Follow.tsx", {
+    clock: {},
+    host: { params: { screen: "draft" } },
+    storage: { secret: JSON.stringify({ user: "bo", password: "hunter2", cards: [{ name: "visa", cvv: "999" }] }) },
+  });
+  const clean = { user: "bo", password: "", cards: [{ name: "visa", cvv: "" }] };
+  await app.press("role:button[Restore]");
+  await app.waitUntil(() => (line(app, "values ") ?? "").includes("visa"), { timeout: 2000 });
+  expect(JSON.parse((line(app, "values ") ?? "").slice("values ".length))).toEqual(clean);
+  expect(JSON.parse(app.storage().secret ?? "")).toEqual(clean);
+  await app.press("role:button[Save]");
+  await app.clock.runFor(500);
+  expect(JSON.parse(app.storage().secret ?? "")).toEqual(clean);
+});
