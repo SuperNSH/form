@@ -547,6 +547,7 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
     pub(crate) fn update_value(&self, change: impl FnOnce(&mut T)) {
         self.write_value(change);
         self.form.bump();
+        AnyField::publish(self);
     }
 
     pub fn set_value(&self, value: T) {
