@@ -5,9 +5,19 @@ export type FieldRef = Accessor<AnyFieldApi>;
 
 export type FocusRef = { focus(): void };
 
+const shared = new WeakMap<object, Map<string, unknown>>();
 const inputs = new WeakMap<object, FocusRef[]>();
 const focused = new WeakMap<object, AnyFieldApi>();
 const carried = new WeakMap<object, unknown>();
+
+// why: NSH calls the function behind a spread such as {...editorProps(field)} again on every prop read.
+function perField<T>(field: FieldRef, name: string, make: () => T): T {
+  const store = untracked(field).store;
+  let held = shared.get(store);
+  if (!held) shared.set(store, (held = new Map()));
+  if (!held.has(name)) held.set(name, make());
+  return held.get(name) as T;
+}
 
 function focusHandlers(field: FieldRef) {
   return {
@@ -59,7 +69,7 @@ function pressableProps(field: FieldRef) {
 }
 
 function compositeProps(field: FieldRef) {
-  const reachable = signal(false);
+  const reachable = perField(field, "reachable", () => signal(false));
   const { onFocusIn, onFocusOut } = withinHandlers(field);
   const ref = recordRef(field, (node) => ({
     focus() {
@@ -80,15 +90,15 @@ function compositeProps(field: FieldRef) {
   };
 }
 
-function kept<T>(read: () => T | null, empty: (last: T) => T): () => T | null {
-  let last: T | undefined;
+function kept<T>(field: FieldRef, read: () => T | null, empty: (last: T) => T): () => T | null {
+  const held = perField(field, "kept", () => ({ last: undefined as T | undefined }));
   return () => {
     const value = read();
     if (value !== null && value !== undefined) {
-      last = value;
+      held.last = value;
       return value;
     }
-    return last === undefined ? null : empty(last);
+    return held.last === undefined ? null : empty(held.last);
   };
 }
 
@@ -125,6 +135,7 @@ export function numberInputProps(field: FieldRef) {
 
 export function otpInputProps(field: FieldRef) {
   const value = kept(
+    field,
     () => field().state.value as string | null,
     () => "",
   );
@@ -143,7 +154,7 @@ export function otpInputProps(field: FieldRef) {
 export function toggleProps(field: FieldRef) {
   return {
     get checked(): boolean {
-      return field().state.value as boolean;
+      return field().state.value === true;
     },
     onChange(event: { checked: boolean }) {
       field().handleChange(event.checked);
@@ -202,6 +213,7 @@ export function selectProps<T = string | null>(field: FieldRef) {
 
 export function comboboxProps(field: FieldRef) {
   const value = kept(
+    field,
     () => field().state.value as string[] | null,
     () => [],
   );
@@ -218,6 +230,7 @@ export function comboboxProps(field: FieldRef) {
 
 export function sliderProps(field: FieldRef) {
   const value = kept(
+    field,
     () => field().state.value as number | [number, number] | null,
     (last) => (Array.isArray(last) ? ([-Number.MAX_VALUE, -Number.MAX_VALUE] as [number, number]) : -Number.MAX_VALUE),
   );
@@ -234,6 +247,7 @@ export function sliderProps(field: FieldRef) {
 
 export function shortcutInputProps(field: FieldRef) {
   const value = kept(
+    field,
     () => field().state.value as string | null,
     () => "",
   );
@@ -273,6 +287,7 @@ export function calendarProps(field: FieldRef) {
 
 export function timeFieldProps(field: FieldRef) {
   const value = kept(
+    field,
     () => field().state.value as string | null,
     () => "00:00",
   );
@@ -288,6 +303,7 @@ export function timeFieldProps(field: FieldRef) {
 
 export function colorPickerProps(field: FieldRef) {
   const value = kept(
+    field,
     () => field().state.value as string | null,
     () => "#000000",
   );
@@ -303,6 +319,7 @@ export function colorPickerProps(field: FieldRef) {
 
 export function editorProps(field: FieldRef) {
   const value = kept(
+    field,
     () => field().state.value as string | null,
     () => "",
   );
@@ -323,44 +340,50 @@ type RichEditorRef = FocusRef & { docJson(): Promise<unknown>; setDocJson(doc: u
 const emptyDocument = { type: "doc", content: [{ type: "paragraph" }] };
 
 export function richEditorProps(field: FieldRef) {
-  let editor: RichEditorRef | null = null;
-  let seen: { value: unknown } | undefined;
-  let shownDoc: string | undefined;
-  let revision = 0;
+  const held = perField(field, "rich", () => ({
+    editor: null as RichEditorRef | null,
+    seen: undefined as unknown,
+    shownDoc: undefined as string | undefined,
+    revision: 0,
+  }));
   const record = recordRef(field);
-  effect(() => {
+  const follow = () => {
     const value = field().state.value as unknown;
-    if (seen && seen.value === value) return;
-    const first = seen === undefined;
-    seen = { value };
-    if (first || !editor) return;
-    if (value !== null && value !== undefined && JSON.stringify(value) === shownDoc) return;
-    const target = editor;
-    revision += 1;
-    void target.setDocJson(value ?? emptyDocument);
-    void target.docJson().then((doc) => {
-      shownDoc = JSON.stringify(doc);
+    const editor = held.editor;
+    if (!editor || held.seen === value) return;
+    held.seen = value;
+    if (value !== null && value !== undefined && JSON.stringify(value) === held.shownDoc) return;
+    held.revision += 1;
+    void editor.setDocJson(value ?? emptyDocument);
+    void editor.docJson().then((doc) => {
+      held.shownDoc = JSON.stringify(doc);
     });
-  });
+  };
   return {
     get content(): unknown {
       return field().state.value;
     },
     onChange() {
+      const editor = held.editor;
       if (!editor) return;
-      const current = ++revision;
+      const current = ++held.revision;
       void editor.docJson().then((doc) => {
         const text = JSON.stringify(doc);
-        if (current !== revision || text === shownDoc) return;
-        shownDoc = text;
-        seen = { value: doc };
+        if (current !== held.revision || text === held.shownDoc) return;
+        held.shownDoc = text;
+        held.seen = doc;
         untracked(field).handleChange(doc as never);
       });
     },
     ...focusHandlers(field),
     ref: (node: RichEditorRef | null) => {
-      editor = node;
       record(node);
+      if (node !== held.editor) {
+        held.editor = node;
+        held.seen = untracked(() => field().state.value as unknown);
+        held.shownDoc = undefined;
+      }
+      if (node) effect(follow);
     },
   };
 }
