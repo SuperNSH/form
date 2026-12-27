@@ -84,6 +84,9 @@ pub fn StepApp() -> impl IntoElement {
         .child(city.bind(input().test_id("city")))
         .child(other.bind(input().test_id("other")))
         .child(text(move || format!("name[{}]", name.errors().join("|"))))
+        .child(text(move || {
+            format!("shown[{}]", name.error().unwrap_or_default())
+        }))
         .child(text(move || format!("city[{}]", city.errors().join("|"))))
         .child(text(move || format!("other[{}]", other.errors().join("|"))))
         .child(text(move || format!("shared[{}]", shared.value())))
@@ -109,6 +112,7 @@ fn a_step_submit_checks_and_saves_only_its_group() {
     app.press("text:next").unwrap();
     settle(&mut app);
     assert!(app.shows("name[Needed]"));
+    assert!(app.shows("shown[Needed]"));
     assert!(app.shows("other[]"));
     assert!(app.shows("saved nothing"));
     assert!(app.shows("invalid 1"));
@@ -144,6 +148,52 @@ fn group_errors_stay_through_outside_edits_and_clear_on_reset() {
     assert!(app.shows("city[]"));
     assert!(app.shows("attempts 0"));
     assert!(app.shows("valid true"));
+}
+
+#[component]
+pub fn RejectedStepApp() -> impl IntoElement {
+    let rules = FormValidators::new().on_submit(|steps: &Steps| {
+        if steps.account.name == "bad" {
+            FormValidationResult::field("account.name", "rejected")
+        } else {
+            FormValidationResult::ok()
+        }
+    });
+    let form = use_form_with(FormOptions::new(Steps::default()).validators(rules));
+    let saved = signal(String::from("nothing"));
+    let group = form_group!(form, account);
+    let name = group.field(
+        &["name"],
+        |account: &Account| &account.name,
+        |account: &mut Account| &mut account.name,
+    );
+    view()
+        .child(name.bind(input().test_id("name")))
+        .child(text(move || format!("name[{}]", name.errors().join("|"))))
+        .child(text(move || format!("saved {}", saved.get())))
+        .child(text("send").on_press(move || form.submit(|_: Steps| async { Ok(()) })))
+        .child(text("next").on_press(move || {
+            group.submit(move |account: Account| async move {
+                saved.set(account.name);
+                Ok(())
+            });
+        }))
+        .child(text("ready"))
+}
+
+#[test]
+fn a_step_submit_drops_what_a_whole_submit_said_about_its_fields() {
+    let mut app = start(Root::of::<RejectedStepApp>());
+    app.type_text("id:name", "bad").unwrap();
+    app.press("text:send").unwrap();
+    settle(&mut app);
+    assert!(app.shows("name[rejected]"));
+    app.clear("id:name").unwrap();
+    app.type_text("id:name", "good").unwrap();
+    app.press("text:next").unwrap();
+    settle(&mut app);
+    assert!(app.shows("saved good"));
+    assert!(app.shows("name[]"));
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

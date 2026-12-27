@@ -266,6 +266,8 @@ impl<H: Clone + PartialEq + 'static, G: Clone + PartialEq + 'static> FormGroup<H
         let members = state.members();
         for field in &members {
             field.mark_touched();
+            field.mark_blurred();
+            field.set_from_form(ValidationCause::Submit, None);
         }
         state.cancel();
         state.clear(&ValidationCause::DISPLAY_ORDER);

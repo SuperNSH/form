@@ -423,6 +423,7 @@ pub(crate) trait AnyField<H: 'static> {
     fn set_from_group(&self, cause: ValidationCause, message: Option<ValidationError>);
     fn set_server(&self, message: ValidationError);
     fn mark_touched(&self);
+    fn mark_blurred(&self);
     fn snapshot(&self) -> FieldMeta;
     fn fire_submit(&self);
     fn reset_value(&self);
@@ -1354,6 +1355,10 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> AnyField<H>
 
     fn mark_touched(&self) {
         self.with_entry(|entry| entry.touched = true);
+    }
+
+    fn mark_blurred(&self) {
+        self.with_entry(|entry| entry.blurred = true);
     }
 
     fn snapshot(&self) -> FieldMeta {
