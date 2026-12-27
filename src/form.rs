@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::panic::Location;
@@ -557,9 +558,10 @@ fn default_meta() -> FieldMeta {
 }
 
 fn focus_first_invalid<H: 'static>(targets: &[Rc<dyn AnyField<H>>]) {
-    if let Some(first) = targets.iter().find(|field| field.invalid()) {
-        first.focus();
-    }
+    targets
+        .iter()
+        .filter(|field| field.invalid())
+        .any(|field| field.focus());
 }
 
 impl<H: Clone + PartialEq + 'static> Form<H> {
@@ -1447,9 +1449,10 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         let any_failed = report.form_error || report.fields.iter().any(|failed| *failed);
         let failed = report.fields;
         self.spawn_owned(async move {
-            form.run_submit_checks(causes, &targets, failed, any_failed, &values)
+            let rejected = form
+                .run_submit_checks(causes, &targets, failed, any_failed, &values)
                 .await;
-            if form.any_error_now() {
+            if rejected || form.any_error_now() {
                 form.submitting.set(false);
                 form.reject(&targets, &values);
                 return;
@@ -1465,8 +1468,9 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         failed: Vec<bool>,
         any_failed: bool,
         values: &H,
-    ) {
+    ) -> bool {
         let always = self.runs_async_always();
+        let rejected = Rc::new(Cell::new(false));
         let mut jobs = Vec::new();
         for (field, failed) in targets.iter().zip(failed) {
             for cause in &causes {
@@ -1477,12 +1481,14 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
                     field.cancel_async(*cause);
                     continue;
                 }
-                if let Some(job) = field.job(*cause, values) {
+                if let Some(job) = field.submit_job(*cause, values) {
                     let generation = field.begin_async(*cause);
                     let field = Rc::clone(field);
                     let cause = *cause;
+                    let rejected = rejected.clone();
                     jobs.push(Box::pin(async move {
                         let answer = job.await;
+                        rejected.set(rejected.get() || answer.is_some());
                         field.finish_async(cause, generation, answer);
                     }) as Pin<Box<dyn Future<Output = ()>>>);
                 }
@@ -1496,11 +1502,14 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
                 self.cancel_form_async(cause);
                 continue;
             }
-            if let Some(job) = self.form_job(cause, values) {
+            if let Some(job) = self.form_job(cause, values, true) {
                 let generation = self.begin_form_async(cause);
                 let form = self;
+                let rejected = rejected.clone();
                 jobs.push(Box::pin(async move {
                     let result = job.await;
+                    let failed = result.form.is_some() || !result.fields.is_empty();
+                    rejected.set(rejected.get() || failed);
                     form.finish_form_async(cause, generation, result);
                 }) as Pin<Box<dyn Future<Output = ()>>>);
             }
@@ -1509,6 +1518,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         for handle in handles {
             handle.await;
         }
+        rejected.get()
     }
 
     async fn succeed(self, values: H, save: SaveFn<H>, targets: Vec<Rc<dyn AnyField<H>>>) {
@@ -1718,11 +1728,12 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
             .with(|runtime| !runtime.validators.asynch[cause.index()].is_empty())
     }
 
-    fn form_job(&self, cause: ValidationCause, values: &H) -> Option<FormJob> {
+    fn form_job(&self, cause: ValidationCause, values: &H, immediate: bool) -> Option<FormJob> {
         let (rules, delay) = self.runtime.with(|runtime| {
             let rules = runtime.validators.asynch[cause.index()].clone();
             let delay =
                 runtime.validators.debounce[cause.index()].unwrap_or(runtime.async_debounce);
+            let delay = if immediate { Duration::ZERO } else { delay };
             (rules, delay)
         });
         if rules.is_empty() {
@@ -1782,7 +1793,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
     }
 
     fn start_form_async_event(&self, cause: ValidationCause, values: &H) {
-        let Some(job) = self.form_job(cause, values) else {
+        let Some(job) = self.form_job(cause, values, false) else {
             return;
         };
         let generation = self.begin_form_async(cause);

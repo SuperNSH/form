@@ -3,8 +3,8 @@ use std::time::{Duration, SystemTime};
 use nsh_base::rich_editor::view::rich_editor;
 use nsh_base::{
     ColorChannel, ColorSpace, Date, DateTime, SelectEntry, SelectItem, SliderValue, TimeOfDay,
-    calendar, checkbox, color_picker, color_slider, combobox, date_picker, editor, input,
-    number_input, otp_input, radio, select, slider, switch, time_field, toggle,
+    calendar, checkbox, color_field, color_picker, color_slider, combobox, date_picker, editor,
+    input, number_input, otp_input, radio, select, slider, switch, time_field, toggle,
 };
 use nsh_core::JsonValue;
 use nsh_core::prelude::*;
@@ -39,9 +39,11 @@ fn probe<T: Clone + PartialEq + 'static>(
     field: Field<Values, T>,
     control: impl IntoElement,
 ) -> impl IntoElement {
+    let other = element_ref();
     view()
         .child(control)
-        .child(input().test_id("other"))
+        .child(input().element_ref(&other))
+        .child(text("leave").on_press(move || other.focus()))
         .child(text("focus it").on_press(move || field.focus()))
         .child(text(move || format!("blurred {}", field.is_blurred())))
         .child(text("ready"))
@@ -192,7 +194,7 @@ fn every_focusable_control_takes_focus_and_reports_blur() {
     for (name, root) in roots {
         let mut app = start(root);
         app.press("text:focus it").unwrap();
-        app.press("id:other").unwrap();
+        app.press("text:leave").unwrap();
         if app.wait_for("text:blurred true").is_err() {
             failed.push(name);
         }
@@ -261,7 +263,7 @@ fn typing_controls_report_blur() {
     for (name, root, target, typed) in cases {
         let mut app = start(root);
         app.type_text(target, typed).unwrap();
-        app.press("id:other").unwrap();
+        app.press("text:leave").unwrap();
         if app.wait_for("text:blurred true").is_err() {
             failed.push(name);
         }
@@ -400,8 +402,10 @@ fn a_reset_to_empty_clears_the_combobox_choice() {
     app.press("text:Pick").unwrap();
     app.press("role:option[Swift]").unwrap();
     app.wait_for("text:count 1").unwrap();
+    app.press_key("escape").unwrap();
     app.press("text:reset").unwrap();
     app.wait_for("text:count 0").unwrap();
+    app.press("text:Pick").unwrap();
     app.press("role:option[Rust]").unwrap();
     app.wait_for("text:count 1").unwrap();
 }
@@ -434,51 +438,52 @@ pub fn SliderReset() -> impl IntoElement {
         .child(text("ready"))
 }
 
+#[test]
+fn a_reset_to_empty_moves_the_thumb_back() {
+    let mut app = start(Root::of::<SliderReset>());
+    let before = boxes(&app);
+    app.drag(
+        "label:Volume",
+        nsh_core::Point::new(px(60.0), px(0.0)),
+        DragOptions::default(),
+    )
+    .unwrap();
+    app.wait_for("text:set true").unwrap();
+    assert_ne!(boxes(&app), before);
+    app.press("text:reset").unwrap();
+    app.wait_for("text:set false").unwrap();
+    app.run_for(Duration::from_millis(500)).unwrap();
+    assert_eq!(boxes(&app), before);
+}
+
 #[component]
 pub fn ColorReset() -> impl IntoElement {
     let form = use_form(Values::default());
     let swatch = field!(form, swatch);
-    let hue = color_slider()
-        .color_space(ColorSpace::Hsb)
-        .channel(ColorChannel::Hue)
-        .accessibility_label("Hue")
-        .w(px(200.0))
-        .h(px(20.0))
-        .justify_center()
-        .track_style(|s| s.h(px(10.0)))
-        .thumb_style(|s| s.size(px(10.0)));
     view()
-        .child(swatch.bind_color_picker(color_picker().child(hue)))
+        .child(
+            swatch
+                .bind_color_picker(color_picker().child(color_field().accessibility_label("Hex"))),
+        )
         .child(text("reset").on_press(move || form.reset()))
         .child(text(move || format!("set {}", swatch.value().is_some())))
         .child(text("ready"))
 }
 
 #[test]
-fn a_reset_to_empty_moves_the_thumbs_back() {
-    let mut failed = Vec::new();
-    for (name, root, target) in [
-        ("slider", Root::of::<SliderReset>(), "label:Volume"),
-        ("color picker", Root::of::<ColorReset>(), "label:Hue"),
-    ] {
-        let mut app = start(root);
-        let before = boxes(&app);
-        app.drag(
-            target,
-            nsh_core::Point::new(px(60.0), px(0.0)),
-            DragOptions::default(),
-        )
-        .unwrap();
-        app.wait_for("text:set true").unwrap();
-        assert_ne!(boxes(&app), before, "{name}");
-        app.press("text:reset").unwrap();
-        app.wait_for("text:set false").unwrap();
-        app.run_for(Duration::from_millis(500)).unwrap();
-        if boxes(&app) != before {
-            failed.push(name);
-        }
-    }
-    assert_eq!(failed, Vec::<&str>::new());
+fn a_reset_to_empty_turns_the_color_picker_black() {
+    let mut app = start(Root::of::<ColorReset>());
+    app.clear("label:Hex").unwrap();
+    app.type_text("label:Hex", "#ff0000").unwrap();
+    app.submit("label:Hex").unwrap();
+    app.wait_for("text:set true").unwrap();
+    app.press("text:reset").unwrap();
+    app.wait_for("text:set false").unwrap();
+    app.run_for(Duration::from_millis(500)).unwrap();
+    assert_eq!(
+        app.screen().input_text("label:Hex").unwrap(),
+        Some("#000000")
+    );
 }
 
 #[component]

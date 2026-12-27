@@ -202,13 +202,6 @@ impl FormValidationResult {
         self.fields.push((path.into(), message.into()));
         self
     }
-
-    pub(crate) fn field_message(&self, path: &str) -> Option<&str> {
-        self.fields
-            .iter()
-            .find(|(name, _)| name == path)
-            .map(|(_, message)| message.as_str())
-    }
 }
 
 pub(crate) type Rule<H, T> = Rc<dyn Fn(&T, &H) -> Option<ValidationError>>;

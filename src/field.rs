@@ -257,17 +257,24 @@ fn schema_rule<H: 'static, T: 'static>(schema: impl crate::Schema<T> + 'static) 
     Rc::new(move |value: &T, _: &H| crate::schema::first_message(schema.as_ref(), value))
 }
 
+pub(crate) type Shape<T> = fn(&T) -> usize;
+
 pub(crate) struct Record<H, T> {
     id: Id,
     pub(crate) access: Access<H, T>,
     pub(crate) locate: Locate,
-    pub(crate) shape: Cell<Option<fn(&T) -> usize>>,
+    pub(crate) shape: Cell<Option<Shape<T>>>,
     last: RefCell<Option<T>>,
     last_path: RefCell<Option<FieldPath>>,
     last_len: Cell<Option<usize>>,
     layers: RefCell<Vec<Rc<Layer<H, T>>>>,
     slots: RefCell<[Slot; CAUSE_COUNT]>,
-    input: RefCell<Option<ElementRef>>,
+    focus: RefCell<Vec<FocusTarget>>,
+}
+
+struct FocusTarget {
+    retired: Rc<Cell<bool>>,
+    focus: Rc<dyn Fn() -> bool>,
 }
 
 struct Layer<H, T> {
@@ -290,7 +297,7 @@ impl<H, T> Record<H, T> {
             last_len: Cell::new(None),
             layers: RefCell::new(Vec::new()),
             slots: RefCell::new(Default::default()),
-            input: RefCell::new(None),
+            focus: RefCell::new(Vec::new()),
         }
     }
 
@@ -356,7 +363,7 @@ pub(crate) trait AnyField<H: 'static> {
     fn publish(&self);
     fn sync(&self, causes: &[ValidationCause], values: &H) -> bool;
     fn has_async(&self, cause: ValidationCause) -> bool;
-    fn job(&self, cause: ValidationCause, values: &H) -> Option<Job>;
+    fn submit_job(&self, cause: ValidationCause, values: &H) -> Option<Job>;
     fn begin_async(&self, cause: ValidationCause) -> u64;
     fn finish_async(
         &self,
@@ -368,7 +375,7 @@ pub(crate) trait AnyField<H: 'static> {
     fn start_async_event(&self, cause: ValidationCause, values: &H);
     fn listens_to(&self, cause: ValidationCause, source: &str) -> bool;
     fn invalid(&self) -> bool;
-    fn focus(&self);
+    fn focus(&self) -> bool;
     fn set_from_form(&self, cause: ValidationCause, message: Option<ValidationError>);
     fn set_server(&self, message: ValidationError);
     fn mark_touched(&self);
@@ -529,6 +536,9 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
     }
 
     pub fn handle_blur(&self) {
+        if self.try_path().is_none() {
+            return;
+        }
         self.with_entry(|entry| {
             entry.touched = true;
             entry.blurred = true;
@@ -555,7 +565,12 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
     }
 
     pub fn validators(self, validators: FieldValidators<H, T>) -> Self {
-        self.edit(|mine| mine.merged(validators))
+        let mounts = !validators.sync[ValidationCause::Mount.index()].is_empty();
+        let field = self.edit(|mine| mine.merged(validators));
+        if mounts {
+            field.check_mount_rules();
+        }
+        field
     }
 
     pub fn listeners(self, listeners: FieldListeners<T>) -> Self {
@@ -614,8 +629,13 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
 
     pub fn on_mount(self, rule: impl Fn(&T, &H) -> Option<String> + 'static) -> Self {
         let field = self.edit(|v| v.on_mount(rule));
-        field.mount();
+        field.check_mount_rules();
         field
+    }
+
+    fn check_mount_rules(&self) {
+        let values = self.form.values_untracked();
+        self.sync_causes(&[ValidationCause::Mount], &values);
     }
 
     pub fn on_change(self, rule: impl Fn(&T, &H) -> Option<String> + 'static) -> Self {
@@ -885,14 +905,32 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
     }
 
     pub fn focus(&self) {
-        let input = *self.record().input.borrow();
-        if let Some(input) = input {
-            input.focus();
-        }
+        self.focus_control();
     }
 
-    pub(crate) fn bind_input(&self, reference: ElementRef) {
-        *self.record().input.borrow_mut() = Some(reference);
+    fn focus_control(&self) -> bool {
+        let targets: Vec<Rc<dyn Fn() -> bool>> = self
+            .record()
+            .focus
+            .borrow()
+            .iter()
+            .filter(|target| !target.retired.get())
+            .map(|target| target.focus.clone())
+            .collect();
+        targets.iter().any(|focus| focus())
+    }
+
+    pub(crate) fn on_focus_request(&self, focus: impl Fn() -> bool + 'static) {
+        let retired = Rc::new(Cell::new(false));
+        let mark = retired.clone();
+        cleanup(move || mark.set(true));
+        let record = self.record();
+        let mut targets = record.focus.borrow_mut();
+        targets.retain(|target| !target.retired.get());
+        targets.push(FocusTarget {
+            retired,
+            focus: Rc::new(focus),
+        });
     }
 
     fn targets(
@@ -1039,13 +1077,12 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
             .unwrap_or_else(|| self.form.async_debounce_default())
     }
 
-    fn job_for(&self, cause: ValidationCause, values: &H) -> Option<Job> {
+    fn job_for(&self, cause: ValidationCause, values: &H, delay: Duration) -> Option<Job> {
         let record = self.record();
         let rules = record.async_rules(cause);
         if rules.is_empty() {
             return None;
         }
-        let delay = self.async_debounce(cause);
         let value = record.access.read_opt(values)?.clone();
         let job: Job = Box::pin(async move {
             if !delay.is_zero() {
@@ -1062,7 +1099,7 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
     }
 
     fn start_async(&self, cause: ValidationCause, values: &H) {
-        let Some(job) = self.job_for(cause, values) else {
+        let Some(job) = self.job_for(cause, values, self.async_debounce(cause)) else {
             return;
         };
         let generation = self.begin_async(cause);
@@ -1144,8 +1181,8 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> AnyField<H>
         !self.record().async_rules(cause).is_empty()
     }
 
-    fn job(&self, cause: ValidationCause, values: &H) -> Option<Job> {
-        self.job_for(cause, values)
+    fn submit_job(&self, cause: ValidationCause, values: &H) -> Option<Job> {
+        self.job_for(cause, values, Duration::ZERO)
     }
 
     fn begin_async(&self, cause: ValidationCause) -> u64 {
@@ -1194,8 +1231,8 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> AnyField<H>
         !self.read_entry().effective().is_empty()
     }
 
-    fn focus(&self) {
-        Field::focus(self);
+    fn focus(&self) -> bool {
+        self.focus_control()
     }
 
     fn set_from_form(&self, cause: ValidationCause, message: Option<ValidationError>) {
