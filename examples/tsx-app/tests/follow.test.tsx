@@ -11,7 +11,7 @@ test("f1. every control takes focus on a failed submit and reports its blur", as
   for (const control of ["checkbox", "switch", "toggle", "radio", "select", "combobox", "slider", "calendar", "date", "time", "color"]) {
     const app = await follow("blur", control);
     await app.press("role:button[Save]");
-    await app.press("id:other");
+    await app.press("role:button[Leave]");
     if (!text(app).includes("blurred true")) failed.push(control);
   }
   expect(failed).toEqual([]);
@@ -43,19 +43,24 @@ test("f4. reset to null clears the combobox choice", async () => {
   expect(line(app, "values ")).toContain('"picked":["rust"]');
 });
 
-test("f5. reset to null moves the slider and colour thumbs back and clears the time", async () => {
+test("f5. reset to null moves the slider back, blackens the colour and clears the time", async () => {
   const failed: string[] = [];
-  for (const label of ["label:Volume", "label:Hue"]) {
-    const app = await follow("empty");
-    const before = JSON.stringify(app.layout(label));
-    await app.drag(label, { x: 60, y: 0 });
-    await app.press("role:button[Reset]");
-    if (JSON.stringify(app.layout(label)) !== before) failed.push(label);
-  }
-  const app = await follow("empty");
-  await app.type("label:Time", "0930");
-  await app.press("role:button[Reset]");
-  if (app.texts().includes("09")) failed.push("time");
+  const slider = await follow("empty");
+  const before = JSON.stringify(slider.layout("label:Volume"));
+  await slider.drag("label:Volume", { x: 60, y: 0 });
+  await slider.press("role:button[Reset]");
+  if (JSON.stringify(slider.layout("label:Volume")) !== before) failed.push("slider");
+  const colour = await follow("empty");
+  await colour.clear("label:Hex");
+  await colour.type("label:Hex", "#ff0000");
+  await colour.keyboard.press("Enter");
+  expect(line(colour, "values ")).toContain('"swatch":"#ff0000"');
+  await colour.press("role:button[Reset]");
+  if (colour.value("label:Hex") !== "#000000") failed.push("colour");
+  const time = await follow("empty");
+  await time.type("label:Time", "0930");
+  await time.press("role:button[Reset]");
+  if (time.texts().includes("09")) failed.push("time");
   expect(failed).toEqual([]);
 });
 
@@ -70,19 +75,67 @@ test("f6. reset after typing the default again shows the default", async () => {
   expect(app.value("id:editor")).toBe("hello");
 });
 
-test("f7. an edit during the submit checks does not save the unchecked value", async () => {
+test("f7. an edit during the submit checks does not save an unchecked value", async () => {
   const app = await follow("race");
-  await app.type("id:name", "taken");
+  await app.type("id:name", "take");
   await app.press("role:button[Save]");
-  await app.type("id:name", "x");
-  await app.clock.runFor(3000);
+  await app.clock.runFor(10);
+  await app.type("id:name", "n");
+  await app.clock.runFor(5000);
   expect(text(app)).toContain("submitting false");
   expect(text(app)).toContain("saved 0");
 });
 
-test("f8. the rules agree with the Rust rules", async () => {
+test("f8. a good value typed during the submit checks is checked before it is saved", async () => {
+  const app = await follow("race");
+  await app.type("id:name", "taken");
+  await app.press("role:button[Save]");
+  await app.clock.runFor(10);
+  await app.type("id:name", "x");
+  await app.clock.runFor(500);
+  expect(text(app)).toContain("saved 0");
+  await app.clock.runFor(5000);
+  expect(text(app)).toContain("saved 1");
+});
+
+test("f9. the rules agree with the Rust rules", async () => {
   const app = await follow("rules");
   expect(line(app, "email ")).toBe("email []");
   expect(line(app, "url ")).toBe("url []");
   expect(line(app, "numbers ")).toBe('numbers ["low","high",null,"high"]');
+  expect(line(app, "signed ")).toBe("signed []");
+  expect(line(app, "unsigned ")).toBe("unsigned []");
+  expect(line(app, "matches ")).toBe('matches ["differ"]');
+  expect(line(app, "requiredWhen ")).toBe('requiredWhen ["needed"]');
+  expect(line(app, "range ")).toBe('range ["range"]');
+});
+
+test("f10. the rich editor follows a reset", async () => {
+  const app = await follow("rich");
+  await app.type("id:rich", "old");
+  expect(line(app, "doc ")).toContain("old");
+  await app.press("role:button[Reset]");
+  await app.clock.runFor(500);
+  expect(line(app, "doc ")).not.toContain("old");
+  expect(line(app, "dirty ")).toBe("dirty false");
+  await app.type("id:rich", "new");
+  expect(line(app, "doc ")).toContain("new");
+  expect(line(app, "doc ")).not.toContain("old");
+});
+
+test("f11. a failed step submit focuses its first invalid field", async () => {
+  const app = await follow("step");
+  await app.press("role:button[Next]");
+  await app.keyboard.type("7");
+  expect(line(app, "step ")).toBe('step {"other":"","name":"7"}');
+});
+
+test("f12. a shortcut input follows the form", async () => {
+  const app = await follow("shortcut");
+  await app.press("label:Shortcut");
+  await app.keyboard.press("Control+k");
+  expect(line(app, "keys ")).toBe("keys ctrl+k");
+  await app.press("role:button[Reset]");
+  expect(line(app, "keys ")).toBe("keys ");
+  expect(app.texts().join(" ")).not.toContain("Ctrl+K");
 });

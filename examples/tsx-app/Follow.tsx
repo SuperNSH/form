@@ -2,6 +2,7 @@ import { host, type JSX, mount, signal, Text, View } from "nsh";
 import {
   Calendar,
   Checkbox,
+  ColorField,
   ColorPicker,
   ColorSlider,
   Combobox,
@@ -11,7 +12,9 @@ import {
   OtpInput,
   Radio,
   RadioGroup,
+  RichEditor,
   Select,
+  ShortcutInput,
   Slider,
   Switch,
   TimeField,
@@ -27,15 +30,22 @@ import {
   editorProps,
   email,
   inputProps,
+  matches,
   max,
   min,
   otpInputProps,
   radioProps,
+  range,
+  requiredWhen,
+  richEditorProps,
   selectProps,
+  shortcutInputProps,
+  signedNumber,
   sliderProps,
   switchProps,
   timeFieldProps,
   toggleButtonProps,
+  unsignedNumber,
   url,
   type AnyFieldApi,
 } from "nsh-form";
@@ -77,6 +87,7 @@ const controls: Record<string, (field: () => AnyFieldApi) => JSX.Element> = {
 
 function BlurScreen() {
   const control = controls[String(host.params.control)];
+  let other: { focus(): void } | null = null;
   const form = createForm(() => ({ defaultValues: { value: null as unknown, other: "" } }));
   return (
     <View class="gap-2 p-4">
@@ -88,7 +99,10 @@ function BlurScreen() {
           </View>
         )}
       </form.Field>
-      <form.Field name="other">{(field) => <Input testID="other" accessibilityLabel="Other" {...inputProps(field)} />}</form.Field>
+      <Input testID="other" accessibilityLabel="Other" ref={(node) => (other = node)} />
+      <Text role="button" onPress={() => other?.focus()}>
+        Leave
+      </Text>
       <Text role="button" onPress={() => form.handleSubmit()}>
         Save
       </Text>
@@ -122,7 +136,13 @@ function EmptyScreen() {
       <form.Field name="picked">{(field) => controls.combobox(field)}</form.Field>
       <form.Field name="volume">{(field) => controls.slider(field)}</form.Field>
       <form.Field name="time">{(field) => controls.time(field)}</form.Field>
-      <form.Field name="swatch">{(field) => controls.color(field)}</form.Field>
+      <form.Field name="swatch">
+        {(field) => (
+          <ColorPicker {...colorPickerProps(field)}>
+            <ColorField accessibilityLabel="Hex" />
+          </ColorPicker>
+        )}
+      </form.Field>
       <form.Subscribe selector={(state) => JSON.stringify(state.values)}>{(values) => <Text testID="values">{`values ${values()}`}</Text>}</form.Subscribe>
       <Text role="button" onPress={() => form.reset()}>
         Reset
@@ -178,6 +198,24 @@ function RaceScreen() {
   );
 }
 
+function ChoiceRules() {
+  const form = createForm(() => ({ defaultValues: { password: "a", again: "b", plan: true, note: "", size: 11 } }));
+  const show = (errors: unknown[]) => JSON.stringify(errors);
+  return (
+    <View class="gap-2">
+      <form.Field name="again" validators={{ onMount: matches("password", "differ") }}>
+        {(field) => <Text>{`matches ${show(field().state.meta.errors)}`}</Text>}
+      </form.Field>
+      <form.Field name="note" validators={{ onMount: requiredWhen((values: { plan: boolean }) => values.plan, "needed") }}>
+        {(field) => <Text>{`requiredWhen ${show(field().state.meta.errors)}`}</Text>}
+      </form.Field>
+      <form.Field name="size" validators={{ onMount: range(1, 10, "range") }}>
+        {(field) => <Text>{`range ${show(field().state.meta.errors)}`}</Text>}
+      </form.Field>
+    </View>
+  );
+}
+
 function RulesScreen() {
   const failing = (rule: (props: { value: string }) => string | undefined, cases: [string, boolean][]) =>
     JSON.stringify(cases.filter(([value, passes]) => (rule({ value }) === undefined) !== passes).map(([value]) => value));
@@ -211,17 +249,96 @@ function RulesScreen() {
     ["ftp://x.com", false],
     ["x.com", false],
   ];
+  const signed: [string, boolean][] = [
+    ["", true],
+    ["-", true],
+    ["-12", true],
+    ["0.5", true],
+    ["007", false],
+    ["1-2", false],
+    ["a", false],
+  ];
+  const unsigned: [string, boolean][] = [
+    ["", true],
+    ["0", true],
+    ["12", true],
+    ["-1", false],
+    ["01", false],
+    ["1.5", false],
+  ];
   const numbers = [min(1, "low")({ value: null }), max(10, "high")({ value: null }), max(10, "high")({ value: 10 }), max(10, "high")({ value: 11 })];
   return (
     <View class="gap-2 p-4">
       <Text>{`email ${failing(email("bad"), emails)}`}</Text>
       <Text>{`url ${failing(url("bad"), urls)}`}</Text>
       <Text>{`numbers ${JSON.stringify(numbers)}`}</Text>
+      <Text>{`signed ${failing(signedNumber("bad"), signed)}`}</Text>
+      <Text>{`unsigned ${failing(unsignedNumber("bad"), unsigned)}`}</Text>
+      <ChoiceRules />
+    </View>
+  );
+}
+
+const emptyDocument = { type: "doc", content: [{ type: "paragraph" }] };
+
+function RichScreen() {
+  const form = createForm(() => ({ defaultValues: { notes: emptyDocument as unknown } }));
+  return (
+    <View class="gap-2 p-4">
+      <form.Field name="notes">
+        {(field) => (
+          <View testID="rich" class="w-96 h-40">
+            <RichEditor accessibilityLabel="Notes" {...richEditorProps(field)} />
+          </View>
+        )}
+      </form.Field>
+      <form.Subscribe selector={(state) => JSON.stringify(state.values.notes)}>{(doc) => <Text>{`doc ${doc()}`}</Text>}</form.Subscribe>
+      <form.Subscribe selector={(state) => !state.isDefaultValue}>{(dirty) => <Text>{`dirty ${dirty()}`}</Text>}</form.Subscribe>
+      <Text role="button" onPress={() => form.reset()}>
+        Reset
+      </Text>
+    </View>
+  );
+}
+
+function StepScreen() {
+  const form = createForm(() => ({ defaultValues: { step: { name: "" }, other: "" } }));
+  return (
+    <View class="gap-2 p-4">
+      <form.FormGroup name="step">
+        {(group) => (
+          <View class="gap-1">
+            <form.Field name="step.name" validators={{ onSubmit: ({ value }) => (value === "" ? "Needed" : undefined) }}>
+              {(field) => <Input accessibilityLabel="Name" {...inputProps(field)} />}
+            </form.Field>
+            <Text role="button" onPress={() => group().handleSubmit()}>
+              Next
+            </Text>
+          </View>
+        )}
+      </form.FormGroup>
+      <form.Subscribe selector={(state) => JSON.stringify(state.values.step)}>{(step) => <Text>{`step ${step()}`}</Text>}</form.Subscribe>
+    </View>
+  );
+}
+
+function ShortcutScreen() {
+  const form = createForm(() => ({ defaultValues: { keys: null as string | null } }));
+  return (
+    <View class="gap-2 p-4">
+      <form.Field name="keys">{(field) => <ShortcutInput accessibilityLabel="Shortcut" {...shortcutInputProps(field)} />}</form.Field>
+      <form.Subscribe selector={(state) => state.values.keys}>{(keys) => <Text>{`keys ${keys() ?? ""}`}</Text>}</form.Subscribe>
+      <Text role="button" onPress={() => form.reset()}>
+        Reset
+      </Text>
     </View>
   );
 }
 
 const screens: Record<string, () => JSX.Element> = {
+  rich: RichScreen,
+  step: StepScreen,
+  shortcut: ShortcutScreen,
   blur: BlurScreen,
   empty: EmptyScreen,
   editor: EditorScreen,
