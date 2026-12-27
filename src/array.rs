@@ -8,6 +8,7 @@ use nsh_core::prelude::*;
 
 use crate::field::{Access, AnyField, Field, Id, Locate, Part, access, access_opt};
 use crate::form::Form;
+use crate::group::FieldGroup;
 use crate::validation::{Event, ValidationCause};
 
 #[derive(Clone, Default)]
@@ -80,7 +81,7 @@ impl<H: 'static, I: 'static> Clone for FieldArray<H, I> {
 impl<H: 'static, I: 'static> Copy for FieldArray<H, I> {}
 
 impl<H: Clone + PartialEq + 'static, I: Clone + PartialEq + 'static> FieldArray<H, I> {
-    fn new(field: Field<H, Vec<I>>) -> Self {
+    pub(crate) fn new(field: Field<H, Vec<I>>) -> Self {
         let record = field.record();
         record.shape.set(Some(vec_len::<I> as fn(&Vec<I>) -> usize));
         let get = record.access.get.clone();
@@ -124,6 +125,11 @@ impl<H: Clone + PartialEq + 'static, I: Clone + PartialEq + 'static> FieldArray<
     #[track_caller]
     pub fn item_field(&self, index: usize) -> Field<H, I> {
         self.row_field(index, None, |item: &I| item, |item: &mut I| item)
+    }
+
+    #[track_caller]
+    pub fn item_group(&self, index: usize) -> FieldGroup<H, I> {
+        FieldGroup::new(self.item_field(index))
     }
 
     #[track_caller]

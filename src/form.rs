@@ -12,6 +12,7 @@ use nsh_core::prelude::*;
 
 use crate::array::Table;
 use crate::field::{Access, AnyField, Field, Id, Locate, Part, Record, access};
+use crate::group::{AnyGroup, FieldGroup, FormGroup};
 use crate::listeners::{Callback, FormListeners};
 use crate::meta::{Entries, Entry, FieldInfo, FieldMeta, FieldMetaBase, Node, Signals, Slot};
 use crate::validation::{
@@ -27,9 +28,9 @@ pub(crate) type SaveFn<H> = Box<dyn FnOnce(H) -> Pin<Box<dyn Future<Output = Sub
 type SubmitFn<H> = Rc<dyn Fn(H) -> Pin<Box<dyn Future<Output = SubmitResult>>>>;
 
 pub struct FormValidators<H> {
-    sync: [Vec<FormRule<H>>; CAUSE_COUNT],
-    asynch: [Vec<AsyncFormRule<H>>; CAUSE_COUNT],
-    debounce: [Option<Duration>; CAUSE_COUNT],
+    pub(crate) sync: [Vec<FormRule<H>>; CAUSE_COUNT],
+    pub(crate) asynch: [Vec<AsyncFormRule<H>>; CAUSE_COUNT],
+    pub(crate) debounce: [Option<Duration>; CAUSE_COUNT],
 }
 
 impl<H> Default for FormValidators<H> {
@@ -81,6 +82,46 @@ impl<H: 'static> FormValidators<H> {
     pub fn on_submit_schema(self, schema: impl crate::Schema<H> + 'static) -> Self {
         self.push_sync(ValidationCause::Submit, move |values: &H| {
             crate::schema::to_result(schema.check(values))
+        })
+    }
+
+    pub fn on_mount_schema(self, schema: impl crate::Schema<H> + 'static) -> Self {
+        self.push_sync(ValidationCause::Mount, move |values: &H| {
+            crate::schema::to_result(schema.check(values))
+        })
+    }
+
+    pub fn on_dynamic_schema(self, schema: impl crate::Schema<H> + 'static) -> Self {
+        self.push_sync(ValidationCause::Dynamic, move |values: &H| {
+            crate::schema::to_result(schema.check(values))
+        })
+    }
+
+    pub fn on_change_async_schema<S: crate::AsyncSchema<H> + 'static>(self, schema: S) -> Self {
+        self.push_async(ValidationCause::Change, move |values: H| {
+            let found = schema.check(values);
+            async move { crate::schema::to_result(found.await) }
+        })
+    }
+
+    pub fn on_blur_async_schema<S: crate::AsyncSchema<H> + 'static>(self, schema: S) -> Self {
+        self.push_async(ValidationCause::Blur, move |values: H| {
+            let found = schema.check(values);
+            async move { crate::schema::to_result(found.await) }
+        })
+    }
+
+    pub fn on_submit_async_schema<S: crate::AsyncSchema<H> + 'static>(self, schema: S) -> Self {
+        self.push_async(ValidationCause::Submit, move |values: H| {
+            let found = schema.check(values);
+            async move { crate::schema::to_result(found.await) }
+        })
+    }
+
+    pub fn on_dynamic_async_schema<S: crate::AsyncSchema<H> + 'static>(self, schema: S) -> Self {
+        self.push_async(ValidationCause::Dynamic, move |values: H| {
+            let found = schema.check(values);
+            async move { crate::schema::to_result(found.await) }
         })
     }
 
@@ -176,6 +217,7 @@ pub(crate) struct FormRuntime<H: 'static> {
     slots: [Slot; CAUSE_COUNT],
     pending: [bool; CAUSE_COUNT],
     listener_slot: Slot,
+    blur_listener_slot: Slot,
 }
 
 impl<H: 'static> FormRuntime<H> {
@@ -366,6 +408,7 @@ impl<H: 'static> FormOptions<H> {
             slots: Default::default(),
             pending: [false; CAUSE_COUNT],
             listener_slot: Slot::default(),
+            blur_listener_slot: Slot::default(),
         };
         (initial, runtime)
     }
@@ -390,6 +433,7 @@ pub struct Form<H: 'static> {
     fields: Stored<Vec<Rc<dyn AnyField<H>>>>,
     tables: Stored<HashMap<Id, Rc<Table<H>>>>,
     loose: Stored<BTreeMap<String, ErrorMap>>,
+    groups: Stored<Vec<Rc<dyn AnyGroup<H>>>>,
     runtime: Stored<FormRuntime<H>>,
     last_root: Stored<Option<H>>,
     pub(crate) flags: FormSignals,
@@ -460,6 +504,7 @@ pub fn use_form_with<H: Clone + PartialEq + 'static>(options: FormOptions<H>) ->
         fields: stored(Vec::new()),
         tables: stored(HashMap::new()),
         loose: stored(BTreeMap::new()),
+        groups: stored(Vec::new()),
         runtime: stored(runtime),
         last_root: stored(None),
         flags: FormSignals::new(),
@@ -539,7 +584,7 @@ fn is_within(path: &FieldPath, prefix: &FieldPath) -> bool {
     path.segments().starts_with(prefix.segments())
 }
 
-fn normalized(path: &str) -> String {
+pub(crate) fn normalized(path: &str) -> String {
     path.split(['.', '[', ']'])
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
@@ -557,7 +602,7 @@ fn default_meta() -> FieldMeta {
     }
 }
 
-fn focus_first_invalid<H: 'static>(targets: &[Rc<dyn AnyField<H>>]) {
+pub(crate) fn focus_first_invalid<H: 'static>(targets: &[Rc<dyn AnyField<H>>]) {
     targets
         .iter()
         .filter(|field| field.invalid())
@@ -576,6 +621,56 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         let field_path = FieldPath::new(path);
         let locate: Locate = Rc::new(move || Some(field_path.clone()));
         self.register(Location::caller(), id, access(get, get_mut), locate)
+    }
+
+    #[track_caller]
+    pub fn field_group<G, Get, GetMut>(
+        &self,
+        path: &[&'static str],
+        get: Get,
+        get_mut: GetMut,
+    ) -> FieldGroup<H, G>
+    where
+        G: Clone + PartialEq + 'static,
+        Get: Fn(&H) -> &G + 'static,
+        GetMut: Fn(&mut H) -> &mut G + 'static,
+    {
+        FieldGroup::new(self.field(path, get, get_mut))
+    }
+
+    #[track_caller]
+    pub fn form_group<G, Get, GetMut>(
+        &self,
+        path: &[&'static str],
+        get: Get,
+        get_mut: GetMut,
+    ) -> FormGroup<H, G>
+    where
+        G: Clone + PartialEq + 'static,
+        Get: Fn(&H) -> &G + 'static,
+        GetMut: Fn(&mut H) -> &mut G + 'static,
+    {
+        FormGroup::new(self.field_group(path, get, get_mut))
+    }
+
+    pub(crate) fn add_group(&self, group: Rc<dyn AnyGroup<H>>) {
+        self.groups.with(|groups| {
+            groups.retain(|group| !group.retired());
+            groups.push(group);
+        });
+    }
+
+    fn live_groups(&self) -> Vec<Rc<dyn AnyGroup<H>>> {
+        self.groups.with(|groups| {
+            groups.retain(|group| !group.retired());
+            groups.clone()
+        })
+    }
+
+    pub(crate) fn group_event(&self, path: &FieldPath, event: Event) {
+        for group in self.live_groups() {
+            group.event(path, event);
+        }
     }
 
     pub(crate) fn register<T: Clone + PartialEq + 'static>(
@@ -918,13 +1013,17 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         self.runtime.with(|runtime| runtime.async_debounce)
     }
 
-    fn runs_async_always(&self) -> bool {
+    pub(crate) fn runs_async_always(&self) -> bool {
         self.runtime.with(|runtime| runtime.async_always)
     }
 
     fn causes(&self, event: Event) -> Vec<ValidationCause> {
+        self.causes_at(event, self.attempts.get_untracked())
+    }
+
+    pub(crate) fn causes_at(&self, event: Event, attempts: u32) -> Vec<ValidationCause> {
         let logic = self.runtime.with(|runtime| runtime.logic);
-        plan(event, logic, self.attempts.get_untracked())
+        plan(event, logic, attempts)
     }
 
     pub fn values(&self) -> H {
@@ -1206,6 +1305,9 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
     pub fn mount(&self) {
         let targets = self.registered();
         self.run_event(Event::Mount, &targets, false);
+        for group in self.live_groups() {
+            group.mount();
+        }
         let listener = self
             .runtime
             .with(|runtime| runtime.listeners.on_mount.clone());
@@ -1598,6 +1700,9 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
     }
 
     fn clear_feedback(&self) {
+        for group in self.live_groups() {
+            group.reset();
+        }
         for field in self.registered() {
             field.cancel_all();
         }
@@ -1614,6 +1719,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
             }
             runtime.pending = [false; CAUSE_COUNT];
             runtime.listener_slot.cancel();
+            runtime.blur_listener_slot.cancel();
         });
         self.submitted.set(false);
         self.succeeded.set(false);
@@ -1837,12 +1943,35 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
     }
 
     pub(crate) fn fire_form_blur(&self) {
-        let listener = self
-            .runtime
-            .with(|runtime| runtime.listeners.on_blur.clone());
-        if let Some(listener) = listener {
-            listener(&self.values_untracked());
+        let (listener, delay) = self.runtime.with(|runtime| {
+            (
+                runtime.listeners.on_blur.clone(),
+                runtime.listeners.on_blur_debounce,
+            )
+        });
+        let Some(listener) = listener else {
+            return;
+        };
+        let values = self.values_untracked();
+        if delay.is_zero() {
+            listener(&values);
+            return;
         }
+        let generation = self
+            .runtime
+            .with(|runtime| runtime.blur_listener_slot.restart());
+        let form = *self;
+        let task = self.spawn_owned(async move {
+            timer(delay).await;
+            if form
+                .runtime
+                .with(|runtime| runtime.blur_listener_slot.is_current(generation))
+            {
+                listener(&values);
+            }
+        });
+        self.runtime
+            .with(|runtime| runtime.blur_listener_slot.set_task(task));
     }
 
     pub(crate) fn rows_from(&self, prefix: &FieldPath, from: usize) -> Vec<Rc<dyn AnyField<H>>> {
