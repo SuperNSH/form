@@ -489,6 +489,7 @@ pub(crate) struct FormSignals {
     pub form_pending: Signal<bool>,
     pub last_error: Signal<Option<SubmitError>>,
     pub persist_error: Signal<Option<String>>,
+    pub moved: Signal<u64>,
 }
 
 impl FormSignals {
@@ -508,6 +509,7 @@ impl FormSignals {
             form_pending: signal(false),
             last_error: signal(None),
             persist_error: signal(None),
+            moved: signal(0),
         }
     }
 }

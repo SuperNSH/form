@@ -481,6 +481,7 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
     }
 
     pub fn path(&self) -> FieldPath {
+        self.form.flags.moved.get();
         self.try_path()
             .or_else(|| self.record().last_path.borrow().clone())
             .expect("a field is published when it is registered")
@@ -1256,7 +1257,13 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> AnyField<H>
         let Some((value, default, len)) = published else {
             return;
         };
-        *record.last_path.borrow_mut() = Some(path);
+        let previous_path = record.last_path.replace(Some(path.clone()));
+        if previous_path.is_some_and(|previous| previous != path) {
+            self.form
+                .flags
+                .moved
+                .update(|tick| *tick = tick.wrapping_add(1));
+        }
         let changed = record.last.borrow().as_ref() != Some(&value);
         if changed {
             *record.last.borrow_mut() = Some(value);

@@ -310,6 +310,7 @@ pub fn TwoArrayHandlesApp() -> impl IntoElement {
         .child(text(move || format!("path {}", second.path())))
         .child(text(move || format!("value {}", second.value())))
         .child(text("remove first").on_press(move || writer.remove_value(0)))
+        .child(text("rename first").on_press(move || writer.replace_value(0, "c".to_owned())))
         .child(text("ready"))
 }
 
@@ -321,4 +322,6 @@ fn two_handles_on_one_array_share_their_rows() {
     app.wait_for("text:path tags.0").unwrap();
     assert!(app.shows("keys [1]"));
     assert!(app.shows("value b"));
+    app.press("text:rename first").unwrap();
+    app.wait_for("text:value c").unwrap();
 }
