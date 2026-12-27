@@ -24,6 +24,8 @@ pub type SubmitError = FormValidationResult;
 
 pub type SubmitResult = Result<(), SubmitError>;
 
+type Persist<H> = Rc<dyn Fn(&H, &H, &[String]) -> Result<(), String>>;
+
 pub(crate) type SaveFn<H> = Box<dyn FnOnce(H) -> Pin<Box<dyn Future<Output = SubmitResult>>>>;
 type SubmitFn<H> = Rc<dyn Fn(H) -> Pin<Box<dyn Future<Output = SubmitResult>>>>;
 
@@ -197,7 +199,8 @@ pub(crate) type Loader<H> = Rc<dyn Fn() -> Option<H>>;
 
 pub(crate) struct FormRuntime<H: 'static> {
     defaults: H,
-    persist: Option<Callback<H>>,
+    persist: Option<Persist<H>>,
+    omit: Vec<String>,
     restore: Option<Loader<H>>,
     persist_debounce: Duration,
     persist_slot: Slot,
@@ -233,12 +236,20 @@ impl<H: 'static> FormRuntime<H> {
         self.can_submit_when_invalid = new.can_submit_when_invalid;
         self.on_submit_invalid = new.on_submit_invalid;
         self.on_submit = new.on_submit;
+        if self.persist.is_none() {
+            self.last_saved = None;
+        }
+        self.persist = new.persist;
+        self.omit = new.omit;
+        self.restore = new.restore;
+        self.persist_debounce = new.persist_debounce;
     }
 }
 
 pub struct FormOptions<H> {
     default_values: H,
-    persist_hook: Option<Callback<H>>,
+    persist_hook: Option<Persist<H>>,
+    omit: Vec<String>,
     restore_hook: Option<Loader<H>>,
     persist_debounce: Duration,
     default_state: Option<FormStateSnapshot<H>>,
@@ -260,6 +271,7 @@ impl<H: 'static> FormOptions<H> {
         Self {
             default_values,
             persist_hook: None,
+            omit: Vec::new(),
             restore_hook: None,
             persist_debounce: Duration::from_millis(300),
             default_state: None,
@@ -299,18 +311,24 @@ impl<H: 'static> FormOptions<H> {
         let saved = nsh_core::storage::Storage::get_item(&key)
             .and_then(|saved| serde_json::from_str::<H>(&saved).ok());
         if let Some(values) = saved {
-            self.default_state = Some(FormStateSnapshot::from_values(values));
+            self.default_values = values;
         }
         let load_key = key.clone();
         self.restore_hook = Some(Rc::new(move || {
             nsh_core::storage::Storage::get_item(&load_key)
                 .and_then(|saved| serde_json::from_str::<H>(&saved).ok())
         }));
-        self.persist_hook = Some(Rc::new(move |values: &H| {
-            if let Ok(text) = serde_json::to_string(values) {
-                let _ = nsh_core::storage::Storage::set_item(key.clone(), text);
-            }
+        self.persist_hook = Some(Rc::new(move |values: &H, defaults: &H, omit: &[String]| {
+            let text = saved_text(values, defaults, omit).map_err(|error| error.to_string())?;
+            nsh_core::storage::Storage::set_item(key.clone(), text)
+                .map_err(|error| error.to_string())
         }));
+        self
+    }
+
+    #[cfg(feature = "persist")]
+    pub fn omit(mut self, paths: &[&str]) -> Self {
+        self.omit.extend(paths.iter().map(|path| normalized(path)));
         self
     }
 
@@ -389,6 +407,7 @@ impl<H: 'static> FormOptions<H> {
         let runtime = FormRuntime {
             defaults: self.default_values,
             persist: self.persist_hook,
+            omit: self.omit,
             restore: self.restore_hook,
             persist_debounce: self.persist_debounce,
             persist_slot: Slot::default(),
@@ -467,6 +486,7 @@ pub(crate) struct FormSignals {
     pub loose: Signal<Vec<(String, ErrorMap)>>,
     pub form_pending: Signal<bool>,
     pub last_error: Signal<Option<SubmitError>>,
+    pub persist_error: Signal<Option<String>>,
 }
 
 impl FormSignals {
@@ -485,6 +505,7 @@ impl FormSignals {
             loose: signal(Vec::new()),
             form_pending: signal(false),
             last_error: signal(None),
+            persist_error: signal(None),
         }
     }
 }
@@ -582,6 +603,68 @@ struct SyncReport {
 
 fn is_within(path: &FieldPath, prefix: &FieldPath) -> bool {
     path.segments().starts_with(prefix.segments())
+}
+
+#[cfg(feature = "persist")]
+fn saved_text<H: serde::Serialize>(
+    values: &H,
+    defaults: &H,
+    omit: &[String],
+) -> serde_json::Result<String> {
+    if omit.is_empty() {
+        return serde_json::to_string(values);
+    }
+    let mut saved = serde_json::to_value(values)?;
+    let defaults = serde_json::to_value(defaults)?;
+    for path in omit {
+        let parts: Vec<&str> = path.split('.').collect();
+        omit_path(&mut saved, Some(&defaults), &parts);
+    }
+    serde_json::to_string(&saved)
+}
+
+#[cfg(feature = "persist")]
+fn omit_path(value: &mut serde_json::Value, default: Option<&serde_json::Value>, path: &[&str]) {
+    let Some((head, rest)) = path.split_first() else {
+        *value = default.cloned().unwrap_or_else(|| blank(value));
+        return;
+    };
+    match value {
+        serde_json::Value::Object(map) => {
+            if let Some(child) = map.get_mut(*head) {
+                omit_path(child, default.and_then(|default| default.get(head)), rest);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            let only = head.parse::<usize>().ok();
+            for (index, item) in items.iter_mut().enumerate() {
+                let below = default.and_then(|default| default.get(index));
+                match only {
+                    Some(only) if only == index => omit_path(item, below, rest),
+                    Some(_) => {}
+                    None => omit_path(item, below, path),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(feature = "persist")]
+fn blank(value: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::Null => Value::Null,
+        Value::Bool(_) => Value::Bool(false),
+        Value::Number(_) => Value::from(0),
+        Value::String(_) => Value::from(""),
+        Value::Array(_) => Value::Array(Vec::new()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| (key.clone(), blank(value)))
+                .collect(),
+        ),
+    }
 }
 
 pub(crate) fn normalized(path: &str) -> String {
@@ -832,13 +915,26 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
             .runtime
             .with(|runtime| runtime.last_saved.as_ref() != Some(&now));
         if !differs {
+            self.flags.persist_error.set(None);
             return;
         }
-        persist(&now);
-        self.runtime.with(|runtime| {
-            runtime.last_saved = Some(now);
-            runtime.persist_writes += 1;
-        });
+        let (defaults, omit) = self
+            .runtime
+            .with(|runtime| (runtime.defaults.clone(), runtime.omit.clone()));
+        match persist(&now, &defaults, &omit) {
+            Ok(()) => {
+                self.runtime.with(|runtime| {
+                    runtime.last_saved = Some(now);
+                    runtime.persist_writes += 1;
+                });
+                self.flags.persist_error.set(None);
+            }
+            Err(error) => self.flags.persist_error.set(Some(error)),
+        }
+    }
+
+    pub fn persist_error(&self) -> Option<String> {
+        self.flags.persist_error.get()
     }
 
     pub fn save_values(&self) {

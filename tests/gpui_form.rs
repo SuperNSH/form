@@ -188,6 +188,7 @@ pub fn PersistApp() -> impl IntoElement {
     view()
         .child(url.bind(input().test_id("url")))
         .child(text(move || format!("url {}", url.value())))
+        .child(text(move || format!("dirty {}", form.is_dirty())))
         .child(text("check").on_press(move || {
             *STORED.lock().unwrap() =
                 nsh_core::storage::Storage::get_item("gpui-form-persist-test").unwrap_or_default();
@@ -200,6 +201,7 @@ pub fn PersistApp() -> impl IntoElement {
 fn persist_restores_saved_values_and_saves_changes() {
     let mut app = start(Root::of::<PersistApp>());
     app.wait_for("text:url https://seeded.example").unwrap();
+    assert!(app.shows("dirty false"), "a loaded draft reads clean");
     app.clear("id:url").unwrap();
     app.type_text("id:url", "https://typed.example").unwrap();
     app.run_for(Duration::from_millis(400)).unwrap();
@@ -323,4 +325,127 @@ fn a_pending_save_is_dropped_when_the_form_goes() {
     app.run_for(Duration::from_millis(400)).unwrap();
     app.press("text:check").unwrap();
     app.wait_for("text:stored none").unwrap();
+}
+
+#[cfg(feature = "persist")]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Card {
+    name: String,
+    cvv: String,
+}
+
+#[cfg(feature = "persist")]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Login {
+    user: String,
+    password: String,
+    cards: Vec<Card>,
+    blob: String,
+}
+
+#[cfg(feature = "persist")]
+const OMIT_KEY: &str = "gpui-form-omit-test";
+
+#[cfg(feature = "persist")]
+#[component]
+pub fn OmitApp() -> impl IntoElement {
+    nsh_core::storage::Storage::remove_item(OMIT_KEY);
+    let form = use_form_with(
+        FormOptions::new(Login::default())
+            .persist(OMIT_KEY)
+            .omit(&["password", "cards.cvv"]),
+    );
+    let user = field!(form, user);
+    let password = field!(form, password);
+    let cards = nsh_form::array_field!(form, cards);
+    let blob = field!(form, blob);
+    let stored = signal(String::new());
+    view()
+        .child(user.bind(input().test_id("user")))
+        .child(password.bind(input().test_id("password")))
+        .child(text("card").on_press(move || {
+            cards.push_value(Card {
+                name: String::from("visa"),
+                cvv: String::from("999"),
+            })
+        }))
+        .child(text("huge").on_press(move || {
+            blob.set_value("x".repeat(6 * 1024 * 1024));
+            form.save_values();
+        }))
+        .child(text("small").on_press(move || {
+            blob.set_value(String::new());
+            form.save_values();
+        }))
+        .child(text(move || {
+            format!("failed {}", form.persist_error().is_some())
+        }))
+        .child(text("check").on_press(move || {
+            form.save_values();
+            stored.set(nsh_core::storage::Storage::get_item(OMIT_KEY).unwrap_or_default());
+        }))
+        .child(text(move || {
+            let saved = stored.get();
+            format!(
+                "user {} card {} secret {}",
+                saved.contains("ada"),
+                saved.contains("visa"),
+                saved.contains("hunter2") || saved.contains("999")
+            )
+        }))
+        .child(text("ready"))
+}
+
+#[cfg(feature = "persist")]
+#[test]
+fn a_draft_leaves_out_secrets_and_reports_a_full_storage() {
+    let mut app = start(Root::of::<OmitApp>());
+    app.type_text("id:user", "ada").unwrap();
+    app.type_text("id:password", "hunter2").unwrap();
+    app.press("text:card").unwrap();
+    app.press("text:check").unwrap();
+    assert!(app.shows("user true card true secret false"));
+    app.press("text:huge").unwrap();
+    assert!(app.shows("failed true"));
+    app.press("text:small").unwrap();
+    assert!(app.shows("failed false"));
+}
+
+#[cfg(feature = "persist")]
+const LATE_KEY: &str = "gpui-form-late-test";
+
+#[cfg(feature = "persist")]
+#[component]
+pub fn LatePersistApp() -> impl IntoElement {
+    nsh_core::storage::Storage::remove_item(LATE_KEY);
+    let form = use_form(Login::default());
+    let user = field!(form, user);
+    let stored = signal(String::new());
+    view()
+        .child(user.bind(input().test_id("user")))
+        .child(text("attach").on_press(move || {
+            form.update(
+                FormOptions::new(Login::default())
+                    .persist(LATE_KEY)
+                    .persist_debounce(Duration::from_millis(100)),
+            );
+        }))
+        .child(text("check").on_press(move || {
+            stored.set(nsh_core::storage::Storage::get_item(LATE_KEY).unwrap_or_default());
+        }))
+        .child(text(move || {
+            format!("saved {}", stored.get().contains("bo"))
+        }))
+        .child(text("ready"))
+}
+
+#[cfg(feature = "persist")]
+#[test]
+fn update_turns_persistence_on() {
+    let mut app = start(Root::of::<LatePersistApp>());
+    app.press("text:attach").unwrap();
+    app.type_text("id:user", "bo").unwrap();
+    app.run_for(Duration::from_millis(400)).unwrap();
+    app.press("text:check").unwrap();
+    assert!(app.shows("saved true"));
 }

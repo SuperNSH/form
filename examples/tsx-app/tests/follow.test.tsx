@@ -139,3 +139,15 @@ test("f12. a shortcut input follows the form", async () => {
   expect(line(app, "keys ")).toBe("keys ");
   expect(app.texts().join(" ")).not.toContain("Ctrl+K");
 });
+
+test("f13. a saved draft leaves out the secrets", async () => {
+  const app = await follow("draft");
+  await app.press("role:button[Fill]");
+  await app.press("role:button[Save]");
+  await app.waitUntil(() => (app.storage().secret ?? "").includes("visa"), { timeout: 2000 });
+  expect(JSON.parse(app.storage().secret ?? "")).toEqual({
+    user: "ada",
+    password: "",
+    cards: [{ name: "visa", cvv: "" }],
+  });
+});

@@ -38,8 +38,43 @@ export function diagnostics(form: AnyFormApi): Record<string, unknown> {
   };
 }
 
-export function saveForm(form: AnyFormApi, key: string, storage: StorageModule = Storage): Promise<void> {
-  return storage.setItem(key, JSON.stringify(form.state.values));
+function blank(value: unknown): unknown {
+  if (typeof value === "string") return "";
+  if (typeof value === "number") return 0;
+  if (typeof value === "boolean") return false;
+  if (Array.isArray(value)) return [];
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, blank(entry)]));
+}
+
+function withoutPath(value: unknown, fallback: unknown, path: string[]): unknown {
+  const [head, ...rest] = path;
+  if (head === undefined) return fallback === undefined ? blank(value) : fallback;
+  if (Array.isArray(value)) {
+    const only = /^\d+$/.test(head) ? Number(head) : undefined;
+    return value.map((item, index) => {
+      const below = Array.isArray(fallback) ? fallback[index] : undefined;
+      if (only === undefined) return withoutPath(item, below, path);
+      return only === index ? withoutPath(item, below, rest) : item;
+    });
+  }
+  if (typeof value !== "object" || value === null || !Object.hasOwn(value, head)) return value;
+  const record = value as Record<string, unknown>;
+  const below = (fallback as Record<string, unknown> | undefined)?.[head];
+  return { ...record, [head]: withoutPath(record[head], below, rest) };
+}
+
+export function saveForm(
+  form: AnyFormApi,
+  key: string,
+  storage: StorageModule = Storage,
+  options: { omit?: string[] } = {},
+): Promise<void> {
+  const values = (options.omit ?? []).reduce<unknown>(
+    (kept, path) => withoutPath(kept, form.options.defaultValues, path.split(/[.[\]]/).filter(Boolean)),
+    form.state.values,
+  );
+  return storage.setItem(key, JSON.stringify(values));
 }
 
 export async function restoreForm(form: AnyFormApi, key: string, storage: StorageModule = Storage): Promise<boolean> {

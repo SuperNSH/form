@@ -1,4 +1,4 @@
-import { host, type JSX, mount, signal, Text, View } from "nsh";
+import { host, type JSX, mount, signal, Storage, Text, View } from "nsh";
 import {
   Calendar,
   Checkbox,
@@ -38,6 +38,7 @@ import {
   range,
   requiredWhen,
   richEditorProps,
+  saveForm,
   selectProps,
   shortcutInputProps,
   signedNumber,
@@ -335,7 +336,28 @@ function ShortcutScreen() {
   );
 }
 
+function DraftScreen() {
+  const form = createForm(() => ({
+    defaultValues: { user: "ada", password: "", cards: [] as { name: string; cvv: string }[] },
+  }));
+  const fill = () => {
+    form.setFieldValue("password", "hunter2");
+    form.setFieldValue("cards", [{ name: "visa", cvv: "999" }]);
+  };
+  return (
+    <View class="gap-2 p-4">
+      <Text role="button" onPress={fill}>
+        Fill
+      </Text>
+      <Text role="button" onPress={() => void saveForm(form, "secret", Storage, { omit: ["password", "cards.cvv"] })}>
+        Save
+      </Text>
+    </View>
+  );
+}
+
 const screens: Record<string, () => JSX.Element> = {
+  draft: DraftScreen,
   rich: RichScreen,
   step: StepScreen,
   shortcut: ShortcutScreen,
