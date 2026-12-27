@@ -10,7 +10,7 @@ use nsh_base::{
 use nsh_core::JsonValue;
 use nsh_core::prelude::*;
 use nsh_engine::{Clock, EngineConfig, Root};
-use nsh_form::{Field, field, rules, use_form};
+use nsh_form::{BindField, Field, field, rules, use_form};
 use nsh_testing::{DragOptions, Headless};
 
 fn start(root: Root) -> Headless {

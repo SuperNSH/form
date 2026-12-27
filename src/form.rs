@@ -318,11 +318,13 @@ impl<H: 'static> FormOptions<H> {
             nsh_core::storage::Storage::get_item(&load_key)
                 .and_then(|saved| serde_json::from_str::<H>(&saved).ok())
         }));
-        self.persist_hook = Some(Rc::new(move |values: &H, defaults: &H, omit: &[String]| {
-            let text = saved_text(values, defaults, omit).map_err(|error| error.to_string())?;
-            nsh_core::storage::Storage::set_item(key.clone(), text)
-                .map_err(|error| error.to_string())
-        }));
+        self.persist_hook = Some(Rc::new(
+            move |values: &H, defaults: &H, omit: &[String]| -> Result<(), String> {
+                let text = saved_text(values, defaults, omit).map_err(|error| error.to_string())?;
+                nsh_core::storage::Storage::set_item(key.clone(), text)
+                    .map_err(|error| error.to_string())
+            },
+        ));
         self
     }
 
