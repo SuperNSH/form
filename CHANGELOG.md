@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.6.0] - 2026-12-28
+
+### Added
+
+- Rust: `Form::field_group` and `Form::form_group`, submitting one step at a time with checks for a group, and nested arrays with `FieldArray::item_group` and `FieldArray::array_of`.
+- Rust: `on_mount_schema`, `on_dynamic_schema`, schema checks that run async, and `on_blur_debounce` for listeners.
+- Rust: `bind_shortcut_input`, `rules::phone_for`, `Form::persist_error` and `FormOptions::omit`.
+- TSX: `shortcutInputProps`, the rules `matches`, `range`, `requiredWhen`, `signedNumber` and `unsignedNumber`, and an `omit` list for `saveForm` and `restoreForm`.
+
+### Changed
+
+- Breaking: `email` refuses spaces, `url` checks the host and the port, and `max` and the number rules refuse an empty value and NaN.
+- Breaking: a saved draft loads as the state of the form, not as its defaults. Restored edits count as changed, and `reset()` goes back to the app's defaults. `restore_values` still makes the draft the new default.
+- Paths that are left out of a draft are replaced when it loads, so a value that an earlier version stored is neither shown nor saved again.
+- `Form::update` applies the draft settings, so options without `persist` turn it off.
+
+### Fixed
+
+- Removing rows no longer panics. Errors of fields that are not shown yet are kept and stop the submit.
+- Bound controls follow a reset to empty, report blur and take focus. A failed submit moves the focus to the first wrong field.
+- A submit never saves a value that its async checks have not seen.
+- Checks for mounting that are set on a built field run.
+- Rust: `Field::path` updates when a row moves, a step submit shows the errors of its own fields, and `reset()` drops a waiting blur listener.
+- A draft that could not be written is reported and tried again.
+
+The macOS jobs' commands passed locally on 2026-12-28 while GitHub's macOS runners were busy.
+
 ## [0.5.0] - 2026-12-27
 
 - Require NSH 0.11.1.
