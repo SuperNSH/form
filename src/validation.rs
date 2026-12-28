@@ -17,7 +17,7 @@ pub enum ValidationCause {
 }
 
 impl ValidationCause {
-    const DISPLAY_ORDER: [ValidationCause; CAUSE_COUNT] = [
+    pub(crate) const DISPLAY_ORDER: [ValidationCause; CAUSE_COUNT] = [
         ValidationCause::Server,
         ValidationCause::Mount,
         ValidationCause::Change,
@@ -203,11 +203,11 @@ impl FormValidationResult {
         self
     }
 
-    pub(crate) fn field_message(&self, path: &str) -> Option<&str> {
-        self.fields
-            .iter()
-            .find(|(name, _)| name == path)
-            .map(|(_, message)| message.as_str())
+    pub(crate) fn merge(&mut self, other: Self) {
+        if self.form.is_none() {
+            self.form = other.form;
+        }
+        self.fields.extend(other.fields);
     }
 }
 

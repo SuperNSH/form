@@ -1,4 +1,7 @@
+use std::any::Any;
+use std::cmp::Ordering;
 use std::fmt::Display;
+use std::net::Ipv6Addr;
 use std::str::FromStr;
 
 use gpui_form_core::numeric::{validate_signed_numeric, validate_unsigned_numeric};
@@ -46,12 +49,13 @@ pub fn email<H>(message: impl Display) -> impl Fn(&String, &H) -> Option<String>
         if value.is_empty() {
             return None;
         }
-        let valid = value.split_once('@').is_some_and(|(local, domain)| {
-            !local.is_empty()
-                && !domain.contains('@')
-                && domain.split('.').count() >= 2
-                && domain.split('.').all(|part| !part.is_empty())
-        });
+        let valid = !value.contains(char::is_whitespace)
+            && value.split_once('@').is_some_and(|(local, domain)| {
+                !local.is_empty()
+                    && !domain.contains('@')
+                    && domain.split('.').count() >= 2
+                    && domain.split('.').all(|part| !part.is_empty())
+            });
         (!valid).then(|| message.clone())
     }
 }
@@ -64,23 +68,54 @@ pub fn matches<T: PartialEq, H>(
     move |value, values| (value != other(values)).then(|| message.clone())
 }
 
+fn at_least<T: PartialOrd>(value: &T, bound: &T) -> bool {
+    matches!(
+        value.partial_cmp(bound),
+        Some(Ordering::Greater | Ordering::Equal)
+    )
+}
+
+fn at_most<T: PartialOrd>(value: &T, bound: &T) -> bool {
+    matches!(
+        value.partial_cmp(bound),
+        Some(Ordering::Less | Ordering::Equal)
+    )
+}
+
+fn is_absent(value: &dyn Any) -> bool {
+    macro_rules! check {
+        ($($number:ty),*) => {
+            $(if let Some(value) = value.downcast_ref::<Option<$number>>() {
+                return value.is_none();
+            })*
+        };
+    }
+    check!(
+        i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize, f32, f64
+    );
+    false
+}
+
 pub fn range<T: PartialOrd, H>(
     min: T,
     max: T,
     message: impl Display,
 ) -> impl Fn(&T, &H) -> Option<String> {
     let message = message.to_string();
-    move |value, _| (*value < min || *value > max).then(|| message.clone())
+    move |value, _| (!at_least(value, &min) || !at_most(value, &max)).then(|| message.clone())
 }
 
 pub fn min<T: PartialOrd, H>(min: T, message: impl Display) -> impl Fn(&T, &H) -> Option<String> {
     let message = message.to_string();
-    move |value, _| (*value < min).then(|| message.clone())
+    move |value, _| (!at_least(value, &min)).then(|| message.clone())
 }
 
-pub fn max<T: PartialOrd, H>(max: T, message: impl Display) -> impl Fn(&T, &H) -> Option<String> {
+pub fn max<T: PartialOrd + 'static, H>(
+    max: T,
+    message: impl Display,
+) -> impl Fn(&T, &H) -> Option<String> {
     let message = message.to_string();
-    move |value, _| (*value > max).then(|| message.clone())
+    move |value, _| (is_absent(value) || !at_most(value, &max)).then(|| message.clone())
 }
 
 pub fn one_of<T: PartialEq, H>(
@@ -111,19 +146,38 @@ pub fn pattern<H>(pattern: &str, message: impl Display) -> impl Fn(&String, &H) 
     move |value, _| (!value.is_empty() && !regex.is_match(value)).then(|| message.clone())
 }
 
+fn valid_port(port: &str) -> bool {
+    port.is_empty() || port.bytes().all(|byte| byte.is_ascii_digit()) && port.parse::<u16>().is_ok()
+}
+
+fn valid_authority(authority: &str) -> bool {
+    let host_and_port = authority.rsplit('@').next().unwrap_or_default();
+    if let Some(bracketed) = host_and_port.strip_prefix('[') {
+        return bracketed.split_once(']').is_some_and(|(address, rest)| {
+            address.parse::<Ipv6Addr>().is_ok()
+                && (rest.is_empty() || rest.strip_prefix(':').is_some_and(valid_port))
+        });
+    }
+    let (host, port) = host_and_port.split_once(':').unwrap_or((host_and_port, ""));
+    !host.is_empty()
+        && !host.starts_with('.')
+        && !host.contains(['[', ']', '<', '>', '"', '\\', '^', '|', '%'])
+        && valid_port(port)
+}
+
 pub fn url<H>(message: impl Display) -> impl Fn(&String, &H) -> Option<String> {
     let message = message.to_string();
     move |value, _| {
         if value.is_empty() {
             return None;
         }
-        let rest = value
-            .strip_prefix("https://")
-            .or_else(|| value.strip_prefix("http://"));
-        let valid = rest.is_some_and(|rest| {
-            let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-            !host.is_empty() && !value.contains(char::is_whitespace) && !host.starts_with('.')
+        let rest = value.split_once("://").filter(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
         });
+        let valid = !value.contains(char::is_whitespace)
+            && rest.is_some_and(|(_, rest)| {
+                valid_authority(rest.split(['/', '?', '#']).next().unwrap_or_default())
+            });
         (!valid).then(|| message.clone())
     }
 }
@@ -170,9 +224,24 @@ pub fn required_when<T: Blank, H>(
 
 #[cfg(feature = "phone")]
 pub fn phone<H>(message: impl Display) -> impl Fn(&String, &H) -> Option<String> {
-    let message = message.to_string();
+    phone_in(None, message.to_string())
+}
+
+#[cfg(feature = "phone")]
+pub fn phone_for<H>(
+    region: gpui_form_core::phone::country::Id,
+    message: impl Display,
+) -> impl Fn(&String, &H) -> Option<String> {
+    phone_in(Some(region), message.to_string())
+}
+
+#[cfg(feature = "phone")]
+fn phone_in<H>(
+    region: Option<gpui_form_core::phone::country::Id>,
+    message: String,
+) -> impl Fn(&String, &H) -> Option<String> {
     move |value, _| {
-        let result = gpui_form_core::phone::validate_optional_phone_number(value, None);
+        let result = gpui_form_core::phone::validate_optional_phone_number(value, region);
         (!result.is_valid_or_empty()).then(|| message.clone())
     }
 }

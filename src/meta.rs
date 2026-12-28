@@ -36,12 +36,13 @@ pub(crate) struct Entry {
     pub dirty: bool,
     pub own: ErrorMap,
     pub from_form: ErrorMap,
+    pub from_group: ErrorMap,
     pub pending: [bool; CAUSE_COUNT],
 }
 
 impl Entry {
     pub fn effective(&self) -> ErrorMap {
-        self.from_form.over(&self.own)
+        self.from_form.over(&self.from_group.over(&self.own))
     }
 
     pub fn is_validating(&self) -> bool {
@@ -94,7 +95,7 @@ pub(crate) type Entries = HashMap<FieldPath, Node>;
 pub(crate) fn remap_rows<V>(
     entries: &mut HashMap<FieldPath, V>,
     prefix: &FieldPath,
-    remap: impl Fn(usize) -> Option<usize>,
+    remap: &impl Fn(usize) -> Option<usize>,
 ) {
     let depth = prefix.segments().len();
     let mut moves: Vec<(FieldPath, Option<FieldPath>)> = Vec::new();

@@ -1,5 +1,7 @@
-use std::cell::RefCell;
+use std::any::Any;
+use std::cell::{Cell, RefCell};
 use std::future::Future;
+use std::panic::Location;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -23,16 +25,12 @@ pub(crate) struct Access<H, T> {
 }
 
 impl<H, T> Access<H, T> {
-    pub(crate) fn read<'a>(&self, values: &'a H) -> &'a T {
-        (self.get)(values).expect("the array row of this field was removed")
-    }
-
     pub(crate) fn read_opt<'a>(&self, values: &'a H) -> Option<&'a T> {
         (self.get)(values)
     }
 
-    pub(crate) fn write<'a>(&self, values: &'a mut H) -> &'a mut T {
-        (self.get_mut)(values).expect("the array row of this field was removed")
+    pub(crate) fn write_opt<'a>(&self, values: &'a mut H) -> Option<&'a mut T> {
+        (self.get_mut)(values)
     }
 }
 
@@ -66,6 +64,14 @@ pub(crate) fn access_opt<H: 'static, T: 'static>(
 }
 
 pub(crate) type Locate = Rc<dyn Fn() -> Option<FieldPath>>;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Part {
+    Name(&'static str),
+    Row(u64),
+}
+
+pub(crate) type Id = Vec<Part>;
 
 pub struct FieldValidators<H, T> {
     pub(crate) sync: [Vec<Rule<H, T>>; CAUSE_COUNT],
@@ -216,6 +222,39 @@ impl<H: 'static, T: 'static> FieldValidators<H, T> {
         self
     }
 
+    pub fn on_mount_schema(mut self, schema: impl crate::Schema<T> + 'static) -> Self {
+        self.push_sync(ValidationCause::Mount, schema_rule(schema));
+        self
+    }
+
+    pub fn on_dynamic_schema(mut self, schema: impl crate::Schema<T> + 'static) -> Self {
+        self.push_sync(ValidationCause::Dynamic, schema_rule(schema));
+        self
+    }
+
+    pub fn on_change_async_schema<S: crate::AsyncSchema<T> + 'static>(mut self, schema: S) -> Self {
+        self.push_async(ValidationCause::Change, schema_job(schema));
+        self
+    }
+
+    pub fn on_blur_async_schema<S: crate::AsyncSchema<T> + 'static>(mut self, schema: S) -> Self {
+        self.push_async(ValidationCause::Blur, schema_job(schema));
+        self
+    }
+
+    pub fn on_submit_async_schema<S: crate::AsyncSchema<T> + 'static>(mut self, schema: S) -> Self {
+        self.push_async(ValidationCause::Submit, schema_job(schema));
+        self
+    }
+
+    pub fn on_dynamic_async_schema<S: crate::AsyncSchema<T> + 'static>(
+        mut self,
+        schema: S,
+    ) -> Self {
+        self.push_async(ValidationCause::Dynamic, schema_job(schema));
+        self
+    }
+
     pub fn on_change_listen_to(mut self, paths: &[&str]) -> Self {
         self.listen_change
             .extend(paths.iter().map(|path| path.to_string()));
@@ -251,17 +290,97 @@ fn schema_rule<H: 'static, T: 'static>(schema: impl crate::Schema<T> + 'static) 
     Rc::new(move |value: &T, _: &H| crate::schema::first_message(schema.as_ref(), value))
 }
 
-pub(crate) struct Inner<H, T> {
-    access: Access<H, T>,
-    locate: Locate,
-    shape: Option<fn(&T) -> usize>,
+fn schema_job<T: 'static, S: crate::AsyncSchema<T> + 'static>(
+    schema: S,
+) -> impl Fn(T) -> Job + 'static {
+    move |value| {
+        let found = schema.check(value);
+        Box::pin(async move { found.await.into_iter().next().map(|issue| issue.message) })
+    }
+}
+
+pub(crate) type Shape<T> = fn(&T) -> usize;
+
+pub(crate) struct Record<H, T> {
+    id: Id,
+    pub(crate) access: Access<H, T>,
+    pub(crate) locate: Locate,
+    pub(crate) shape: Cell<Option<Shape<T>>>,
     last: RefCell<Option<T>>,
-    last_len: RefCell<Option<usize>>,
+    last_path: RefCell<Option<FieldPath>>,
+    last_len: Cell<Option<usize>>,
+    layers: RefCell<Vec<Rc<Layer<H, T>>>>,
+    slots: RefCell<[Slot; CAUSE_COUNT]>,
+    focus: RefCell<Vec<FocusTarget>>,
+}
+
+struct FocusTarget {
+    retired: Rc<Cell<bool>>,
+    focus: Rc<dyn Fn() -> bool>,
+}
+
+struct Layer<H, T> {
+    site: &'static Location<'static>,
+    retired: Rc<Cell<bool>>,
     validators: RefCell<FieldValidators<H, T>>,
     listeners: RefCell<FieldListeners<T>>,
-    slots: RefCell<[Slot; CAUSE_COUNT]>,
     change_listener: RefCell<Slot>,
-    input: RefCell<Option<ElementRef>>,
+    blur_listener: RefCell<Slot>,
+}
+
+impl<H, T> Record<H, T> {
+    pub(crate) fn new(id: Id, access: Access<H, T>, locate: Locate) -> Self {
+        Self {
+            id,
+            access,
+            locate,
+            shape: Cell::new(None),
+            last: RefCell::new(None),
+            last_path: RefCell::new(None),
+            last_len: Cell::new(None),
+            layers: RefCell::new(Vec::new()),
+            slots: RefCell::new(Default::default()),
+            focus: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn layers(&self) -> Vec<Rc<Layer<H, T>>> {
+        let mut layers = self.layers.borrow_mut();
+        let live: Vec<&Location> = layers
+            .iter()
+            .filter(|layer| !layer.retired.get())
+            .map(|layer| layer.site)
+            .collect();
+        layers.retain(|layer| !layer.retired.get() || !live.contains(&layer.site));
+        layers.clone()
+    }
+
+    fn sync_rules(&self, cause: ValidationCause) -> Vec<Rule<H, T>> {
+        self.layers()
+            .iter()
+            .flat_map(|layer| layer.validators.borrow().sync[cause.index()].clone())
+            .collect()
+    }
+
+    fn async_rules(&self, cause: ValidationCause) -> Vec<AsyncRule<T>> {
+        self.layers()
+            .iter()
+            .flat_map(|layer| layer.validators.borrow().asynch[cause.index()].clone())
+            .collect()
+    }
+
+    fn debounce(&self, cause: ValidationCause) -> Option<Duration> {
+        self.layers()
+            .iter()
+            .rev()
+            .find_map(|layer| layer.validators.borrow().debounce[cause.index()])
+    }
+}
+
+struct Inner<H, T> {
+    record: Rc<Record<H, T>>,
+    site: &'static Location<'static>,
+    layer: RefCell<Option<Rc<Layer<H, T>>>>,
 }
 
 pub struct Field<H: 'static, T: 'static> {
@@ -279,13 +398,15 @@ impl<H, T> Copy for Field<H, T> {}
 
 pub(crate) trait AnyField<H: 'static> {
     fn key(&self) -> usize;
+    fn id(&self) -> Id;
+    fn record_any(&self) -> Rc<dyn Any>;
     fn path(&self) -> Option<FieldPath>;
     fn entry(&self) -> Entry;
     fn value_any(&self) -> Box<dyn std::any::Any>;
     fn publish(&self);
     fn sync(&self, causes: &[ValidationCause], values: &H) -> bool;
     fn has_async(&self, cause: ValidationCause) -> bool;
-    fn job(&self, cause: ValidationCause, values: &H) -> Option<Job>;
+    fn submit_job(&self, cause: ValidationCause, values: &H) -> Option<Job>;
     fn begin_async(&self, cause: ValidationCause) -> u64;
     fn finish_async(
         &self,
@@ -297,10 +418,12 @@ pub(crate) trait AnyField<H: 'static> {
     fn start_async_event(&self, cause: ValidationCause, values: &H);
     fn listens_to(&self, cause: ValidationCause, source: &str) -> bool;
     fn invalid(&self) -> bool;
-    fn focus(&self);
+    fn focus(&self) -> bool;
     fn set_from_form(&self, cause: ValidationCause, message: Option<ValidationError>);
+    fn set_from_group(&self, cause: ValidationCause, message: Option<ValidationError>);
     fn set_server(&self, message: ValidationError);
     fn mark_touched(&self);
+    fn mark_blurred(&self);
     fn snapshot(&self) -> FieldMeta;
     fn fire_submit(&self);
     fn reset_value(&self);
@@ -310,23 +433,15 @@ pub(crate) trait AnyField<H: 'static> {
 }
 
 impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T> {
-    pub(crate) fn new(
+    pub(crate) fn handle(
         form: Form<H>,
-        access: Access<H, T>,
-        locate: Locate,
-        shape: Option<fn(&T) -> usize>,
+        record: Rc<Record<H, T>>,
+        site: &'static Location<'static>,
     ) -> Self {
         let inner = Rc::new(Inner {
-            access,
-            locate,
-            shape,
-            last: RefCell::new(None),
-            last_len: RefCell::new(None),
-            validators: RefCell::new(FieldValidators::default()),
-            listeners: RefCell::new(FieldListeners::default()),
-            slots: RefCell::new(Default::default()),
-            change_listener: RefCell::new(Slot::default()),
-            input: RefCell::new(None),
+            record,
+            site,
+            layer: RefCell::new(None),
         });
         Self {
             form,
@@ -334,16 +449,32 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
         }
     }
 
-    fn inner(&self) -> Rc<Inner<H, T>> {
-        self.inner.get()
+    pub(crate) fn record(&self) -> Rc<Record<H, T>> {
+        self.inner.with(|inner| inner.record.clone())
+    }
+
+    fn layer(&self) -> Rc<Layer<H, T>> {
+        let inner = self.inner.get();
+        if let Some(layer) = inner.layer.borrow().clone() {
+            return layer;
+        }
+        let layer = Rc::new(Layer {
+            site: inner.site,
+            retired: Rc::new(Cell::new(false)),
+            validators: RefCell::new(FieldValidators::default()),
+            listeners: RefCell::new(FieldListeners::default()),
+            change_listener: RefCell::new(Slot::default()),
+            blur_listener: RefCell::new(Slot::default()),
+        });
+        let retired = layer.retired.clone();
+        cleanup(move || retired.set(true));
+        inner.record.layers.borrow_mut().push(layer.clone());
+        *inner.layer.borrow_mut() = Some(layer.clone());
+        layer
     }
 
     fn as_dyn(&self) -> Rc<dyn AnyField<H>> {
         Rc::new(*self)
-    }
-
-    pub(crate) fn access(&self) -> Access<H, T> {
-        self.inner().access.clone()
     }
 
     fn sig(&self) -> Option<Signals> {
@@ -351,12 +482,14 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
     }
 
     pub fn path(&self) -> FieldPath {
+        self.form.flags.moved.get();
         self.try_path()
-            .expect("the array row of this field was removed")
+            .or_else(|| self.record().last_path.borrow().clone())
+            .expect("a field is published when it is registered")
     }
 
     pub(crate) fn try_path(&self) -> Option<FieldPath> {
-        (self.inner().locate)()
+        (self.record().locate)()
     }
 
     pub fn value(&self) -> T {
@@ -367,21 +500,27 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
     }
 
     pub fn value_untracked(&self) -> T {
-        let inner = self.inner();
+        self.current_value()
+            .or_else(|| self.record().last.borrow().clone())
+            .expect("a field is published when it is registered")
+    }
+
+    fn current_value(&self) -> Option<T> {
+        let record = self.record();
         self.form
             .state
-            .with(|state| inner.access.read(state.current()).clone())
+            .with(|state| record.access.read_opt(state.current()).cloned())
     }
 
     pub fn get_value(&self) -> T {
         self.value()
     }
 
-    pub(crate) fn with_value_untracked<R>(&self, read: impl FnOnce(&T) -> R) -> R {
-        let inner = self.inner();
+    pub(crate) fn len_with(&self, len: impl FnOnce(&T) -> usize) -> usize {
+        let record = self.record();
         self.form
             .state
-            .with(|state| read(inner.access.read(state.current())))
+            .with(|state| record.access.read_opt(state.current()).map_or(0, len))
     }
 
     pub(crate) fn track_shape(&self) {
@@ -396,13 +535,19 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
         }
     }
 
+    pub(crate) fn write_value(&self, change: impl FnOnce(&mut T)) {
+        let record = self.record();
+        self.form.state.with(|state| {
+            if let Some(slot) = record.access.write_opt(state.current_mut()) {
+                change(slot);
+            }
+        });
+    }
+
     pub(crate) fn update_value(&self, change: impl FnOnce(&mut T)) {
-        let inner = self.inner();
-        self.form
-            .state
-            .with(|state| change(inner.access.write(state.current_mut())));
+        self.write_value(change);
         self.form.bump();
-        self.publish();
+        AnyField::publish(self);
     }
 
     pub fn set_value(&self, value: T) {
@@ -415,12 +560,7 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
     }
 
     pub fn set(&self, value: T) {
-        let inner = self.inner();
-        if self
-            .form
-            .state
-            .with(|state| inner.access.read(state.current()) == &value)
-        {
+        if self.value_untracked() == value {
             return;
         }
         self.set_value(value);
@@ -432,11 +572,15 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
             entry.dirty = true;
             entry.own.set(ValidationCause::Mount, None);
             entry.from_form.set(ValidationCause::Mount, None);
+            entry.from_group.set(ValidationCause::Mount, None);
         });
         self.fire_change_listeners();
         self.form.fire_form_change();
         let targets = self.targets(ValidationCause::Change, extra);
         self.form.run_event(Event::Change, &targets, true);
+        if let Some(path) = self.try_path() {
+            self.form.group_event(&path, Event::Change);
+        }
     }
 
     pub fn blur(&self) {
@@ -444,12 +588,18 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
     }
 
     pub fn handle_blur(&self) {
+        if self.try_path().is_none() {
+            return;
+        }
         self.with_entry(|entry| {
             entry.touched = true;
             entry.blurred = true;
         });
         let targets = self.targets(ValidationCause::Blur, Vec::new());
         self.form.run_event(Event::Blur, &targets, true);
+        if let Some(path) = self.try_path() {
+            self.form.group_event(&path, Event::Blur);
+        }
         self.fire_blur_listeners();
         self.form.fire_form_blur();
     }
@@ -457,7 +607,7 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
     pub fn mount(&self) {
         let targets = vec![self.as_dyn()];
         self.form.run_event(Event::Mount, &targets, false);
-        self.mount_listener();
+        self.mount_listeners();
     }
 
     pub fn validate(&self, cause: ValidationCause) -> Vec<ValidationError> {
@@ -470,13 +620,19 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
     }
 
     pub fn validators(self, validators: FieldValidators<H, T>) -> Self {
-        self.edit(|mine| mine.merged(validators))
+        let mounts = !validators.sync[ValidationCause::Mount.index()].is_empty();
+        let field = self.edit(|mine| mine.merged(validators));
+        if mounts {
+            field.check_mount_rules();
+        }
+        field
     }
 
     pub fn listeners(self, listeners: FieldListeners<T>) -> Self {
+        let mounted = listeners.on_mount.clone();
         {
-            let inner = self.inner();
-            let mut current = inner.listeners.borrow_mut();
+            let layer = self.layer();
+            let mut current = layer.listeners.borrow_mut();
             if listeners.on_change.is_some() {
                 current.on_change = listeners.on_change;
             }
@@ -492,22 +648,29 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
             if listeners.on_change_debounce > Duration::ZERO {
                 current.on_change_debounce = listeners.on_change_debounce;
             }
+            if listeners.on_blur_debounce > Duration::ZERO {
+                current.on_blur_debounce = listeners.on_blur_debounce;
+            }
         }
-        self.mount_listener();
+        if let Some(listener) = mounted {
+            listener(&self.value_untracked());
+        }
         self
     }
 
-    fn mount_listener(&self) {
-        let listener = self.inner().listeners.borrow().on_mount.clone();
-        if let Some(listener) = listener {
-            listener(&self.value_untracked());
+    fn mount_listeners(&self) {
+        for layer in self.record().layers() {
+            let listener = layer.listeners.borrow().on_mount.clone();
+            if let Some(listener) = listener {
+                listener(&self.value_untracked());
+            }
         }
     }
 
     fn edit(self, change: impl FnOnce(FieldValidators<H, T>) -> FieldValidators<H, T>) -> Self {
-        let inner = self.inner();
-        let current = std::mem::take(&mut *inner.validators.borrow_mut());
-        *inner.validators.borrow_mut() = change(current);
+        let layer = self.layer();
+        let current = std::mem::take(&mut *layer.validators.borrow_mut());
+        *layer.validators.borrow_mut() = change(current);
         self
     }
 
@@ -524,8 +687,13 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
 
     pub fn on_mount(self, rule: impl Fn(&T, &H) -> Option<String> + 'static) -> Self {
         let field = self.edit(|v| v.on_mount(rule));
-        field.mount();
+        field.check_mount_rules();
         field
+    }
+
+    fn check_mount_rules(&self) {
+        let values = self.form.values_untracked();
+        self.sync_causes(&[ValidationCause::Mount], &values);
     }
 
     pub fn on_change(self, rule: impl Fn(&T, &H) -> Option<String> + 'static) -> Self {
@@ -582,6 +750,32 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
 
     pub fn on_submit_schema(self, schema: impl crate::Schema<T> + 'static) -> Self {
         self.edit(|v| v.on_submit_schema(schema))
+    }
+
+    pub fn on_mount_schema(self, schema: impl crate::Schema<T> + 'static) -> Self {
+        let field = self.edit(|v| v.on_mount_schema(schema));
+        field.check_mount_rules();
+        field
+    }
+
+    pub fn on_dynamic_schema(self, schema: impl crate::Schema<T> + 'static) -> Self {
+        self.edit(|v| v.on_dynamic_schema(schema))
+    }
+
+    pub fn on_change_async_schema(self, schema: impl crate::AsyncSchema<T> + 'static) -> Self {
+        self.edit(|v| v.on_change_async_schema(schema))
+    }
+
+    pub fn on_blur_async_schema(self, schema: impl crate::AsyncSchema<T> + 'static) -> Self {
+        self.edit(|v| v.on_blur_async_schema(schema))
+    }
+
+    pub fn on_submit_async_schema(self, schema: impl crate::AsyncSchema<T> + 'static) -> Self {
+        self.edit(|v| v.on_submit_async_schema(schema))
+    }
+
+    pub fn on_dynamic_async_schema(self, schema: impl crate::AsyncSchema<T> + 'static) -> Self {
+        self.edit(|v| v.on_dynamic_async_schema(schema))
     }
 
     pub fn parse_value_with_schema(
@@ -724,9 +918,10 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
     }
 
     pub fn update(&self, validators: FieldValidators<H, T>, listeners: FieldListeners<T>) {
-        let inner = self.inner();
-        *inner.validators.borrow_mut() = validators;
-        *inner.listeners.borrow_mut() = listeners;
+        let layer = self.layer();
+        *layer.validators.borrow_mut() = validators;
+        *layer.listeners.borrow_mut() = listeners;
+        *self.record().layers.borrow_mut() = vec![layer];
     }
 
     pub fn changed_value(&self) -> Option<T> {
@@ -788,20 +983,38 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
             is_blurred: effective.blurred,
             is_dirty: effective.dirty,
             own_errors: effective.own.clone(),
-            form_errors: effective.from_form.clone(),
+            form_errors: effective.from_form.over(&effective.from_group),
             validation: ValidationMetaMap::from_pending(effective.pending),
         }
     }
 
     pub fn focus(&self) {
-        let input = *self.inner().input.borrow();
-        if let Some(input) = input {
-            input.focus();
-        }
+        self.focus_control();
     }
 
-    pub(crate) fn bind_input(&self, reference: ElementRef) {
-        *self.inner().input.borrow_mut() = Some(reference);
+    fn focus_control(&self) -> bool {
+        let targets: Vec<Rc<dyn Fn() -> bool>> = self
+            .record()
+            .focus
+            .borrow()
+            .iter()
+            .filter(|target| !target.retired.get())
+            .map(|target| target.focus.clone())
+            .collect();
+        targets.iter().any(|focus| focus())
+    }
+
+    pub(crate) fn on_focus_request(&self, focus: impl Fn() -> bool + 'static) {
+        let retired = Rc::new(Cell::new(false));
+        let mark = retired.clone();
+        cleanup(move || mark.set(true));
+        let record = self.record();
+        let mut targets = record.focus.borrow_mut();
+        targets.retain(|target| !target.retired.get());
+        targets.push(FocusTarget {
+            retired,
+            focus: Rc::new(focus),
+        });
     }
 
     fn targets(
@@ -886,48 +1099,65 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
     }
 
     fn fire_change_listeners(&self) {
-        let inner = self.inner();
-        let (listener, delay) = {
-            let listeners = inner.listeners.borrow();
-            (listeners.on_change.clone(), listeners.on_change_debounce)
-        };
-        let Some(listener) = listener else {
-            return;
-        };
-        let value = self.value_untracked();
-        if delay.is_zero() {
-            listener(&value);
-            return;
-        }
-        let generation = inner.change_listener.borrow_mut().restart();
-        let field = *self;
-        let task = self.form.spawn_owned(async move {
-            timer(delay).await;
-            if field
-                .inner()
-                .change_listener
-                .borrow()
-                .is_current(generation)
-            {
+        for layer in self.record().layers() {
+            let (listener, delay) = {
+                let listeners = layer.listeners.borrow();
+                (listeners.on_change.clone(), listeners.on_change_debounce)
+            };
+            let Some(listener) = listener else {
+                continue;
+            };
+            let value = self.value_untracked();
+            if delay.is_zero() {
                 listener(&value);
+                continue;
             }
-        });
-        inner.change_listener.borrow_mut().set_task(task);
+            let generation = layer.change_listener.borrow_mut().restart();
+            let timed = layer.clone();
+            let task = self.form.spawn_owned(async move {
+                timer(delay).await;
+                if timed.change_listener.borrow().is_current(generation) {
+                    listener(&value);
+                }
+            });
+            layer.change_listener.borrow_mut().set_task(task);
+        }
     }
 
     fn fire_blur_listeners(&self) {
-        let listener = self.inner().listeners.borrow().on_blur.clone();
-        if let Some(listener) = listener {
-            listener(&self.value_untracked());
+        for layer in self.record().layers() {
+            let (listener, delay) = {
+                let listeners = layer.listeners.borrow();
+                (listeners.on_blur.clone(), listeners.on_blur_debounce)
+            };
+            let Some(listener) = listener else {
+                continue;
+            };
+            let value = self.value_untracked();
+            if delay.is_zero() {
+                listener(&value);
+                continue;
+            }
+            let generation = layer.blur_listener.borrow_mut().restart();
+            let timed = layer.clone();
+            let task = self.form.spawn_owned(async move {
+                timer(delay).await;
+                if timed.blur_listener.borrow().is_current(generation) {
+                    listener(&value);
+                }
+            });
+            layer.blur_listener.borrow_mut().set_task(task);
         }
     }
 
     fn sync_causes(&self, causes: &[ValidationCause], values: &H) -> bool {
-        let inner = self.inner();
-        let value = inner.access.read(values).clone();
+        let record = self.record();
+        let Some(value) = record.access.read_opt(values).cloned() else {
+            return false;
+        };
         let mut messages = Vec::with_capacity(causes.len());
         for cause in causes {
-            let rules = inner.validators.borrow().sync[cause.index()].clone();
+            let rules = record.sync_rules(*cause);
             let message = rules.iter().find_map(|rule| rule(&value, values));
             messages.push((*cause, message));
         }
@@ -943,21 +1173,18 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
     }
 
     fn async_debounce(&self, cause: ValidationCause) -> Duration {
-        let own = self.inner().validators.borrow().debounce[cause.index()];
-        own.unwrap_or_else(|| self.form.async_debounce_default())
+        self.record()
+            .debounce(cause)
+            .unwrap_or_else(|| self.form.async_debounce_default())
     }
 
-    fn job_for(&self, cause: ValidationCause, values: &H) -> Option<Job> {
-        let inner = self.inner();
-        let rules = {
-            let validators = inner.validators.borrow();
-            if validators.asynch[cause.index()].is_empty() {
-                return None;
-            }
-            validators.asynch[cause.index()].clone()
-        };
-        let delay = self.async_debounce(cause);
-        let value = inner.access.read(values).clone();
+    fn job_for(&self, cause: ValidationCause, values: &H, delay: Duration) -> Option<Job> {
+        let record = self.record();
+        let rules = record.async_rules(cause);
+        if rules.is_empty() {
+            return None;
+        }
+        let value = record.access.read_opt(values)?.clone();
         let job: Job = Box::pin(async move {
             if !delay.is_zero() {
                 timer(delay).await;
@@ -973,7 +1200,7 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
     }
 
     fn start_async(&self, cause: ValidationCause, values: &H) {
-        let Some(job) = self.job_for(cause, values) else {
+        let Some(job) = self.job_for(cause, values, self.async_debounce(cause)) else {
             return;
         };
         let generation = self.begin_async(cause);
@@ -982,13 +1209,21 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> Field<H, T>
             let answer = job.await;
             field.finish_async(cause, generation, answer);
         });
-        self.inner().slots.borrow_mut()[cause.index()].set_task(task);
+        self.record().slots.borrow_mut()[cause.index()].set_task(task);
     }
 }
 
 impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> AnyField<H> for Field<H, T> {
     fn key(&self) -> usize {
-        Rc::as_ptr(&self.inner()) as usize
+        Rc::as_ptr(&self.record()) as usize
+    }
+
+    fn id(&self) -> Id {
+        self.record().id.clone()
+    }
+
+    fn record_any(&self) -> Rc<dyn Any> {
+        self.record()
     }
 
     fn path(&self) -> Option<FieldPath> {
@@ -1008,27 +1243,37 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> AnyField<H>
             return;
         };
         let sig = self.form.signals_for(&path);
-        let inner = self.inner();
-        let (value, default, len) = self.form.state.with(|state| {
-            let current = inner.access.read(state.current());
-            let default = inner
+        let record = self.record();
+        let published = self.form.state.with(|state| {
+            let current = record.access.read_opt(state.current())?;
+            let default = record
                 .access
                 .read_opt(state.baseline())
                 .is_some_and(|baseline| baseline == current);
-            (
+            Some((
                 current.clone(),
                 default,
-                inner.shape.map(|shape| shape(current)),
-            )
+                record.shape.get().map(|shape| shape(current)),
+            ))
         });
-        let changed = inner.last.borrow().as_ref() != Some(&value);
+        let Some((value, default, len)) = published else {
+            return;
+        };
+        let previous_path = record.last_path.replace(Some(path.clone()));
+        if previous_path.is_some_and(|previous| previous != path) {
+            self.form
+                .flags
+                .moved
+                .update(|tick| *tick = tick.wrapping_add(1));
+        }
+        let changed = record.last.borrow().as_ref() != Some(&value);
         if changed {
-            *inner.last.borrow_mut() = Some(value);
+            *record.last.borrow_mut() = Some(value);
             sig.value.update(|tick| *tick = tick.wrapping_add(1));
         }
         sig.default.set(default);
         if let Some(len) = len {
-            let previous = inner.last_len.replace(Some(len));
+            let previous = record.last_len.replace(Some(len));
             if previous.is_some_and(|previous| previous != len) {
                 sig.shape.update(|shape| *shape = shape.wrapping_add(1));
             }
@@ -1040,15 +1285,15 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> AnyField<H>
     }
 
     fn has_async(&self, cause: ValidationCause) -> bool {
-        !self.inner().validators.borrow().asynch[cause.index()].is_empty()
+        !self.record().async_rules(cause).is_empty()
     }
 
-    fn job(&self, cause: ValidationCause, values: &H) -> Option<Job> {
-        self.job_for(cause, values)
+    fn submit_job(&self, cause: ValidationCause, values: &H) -> Option<Job> {
+        self.job_for(cause, values, Duration::ZERO)
     }
 
     fn begin_async(&self, cause: ValidationCause) -> u64 {
-        let generation = self.inner().slots.borrow_mut()[cause.index()].restart();
+        let generation = self.record().slots.borrow_mut()[cause.index()].restart();
         self.with_entry(|entry| entry.pending[cause.index()] = true);
         generation
     }
@@ -1059,7 +1304,7 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> AnyField<H>
         generation: u64,
         answer: Option<ValidationError>,
     ) {
-        if !self.inner().slots.borrow()[cause.index()].is_current(generation) {
+        if !self.record().slots.borrow()[cause.index()].is_current(generation) {
             return;
         }
         self.with_entry(|entry| {
@@ -1069,7 +1314,7 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> AnyField<H>
     }
 
     fn cancel_async(&self, cause: ValidationCause) {
-        self.inner().slots.borrow_mut()[cause.index()].cancel();
+        self.record().slots.borrow_mut()[cause.index()].cancel();
         self.with_entry(|entry| entry.pending[cause.index()] = false);
     }
 
@@ -1078,25 +1323,31 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> AnyField<H>
     }
 
     fn listens_to(&self, cause: ValidationCause, source: &str) -> bool {
-        let inner = self.inner();
-        let validators = inner.validators.borrow();
-        match cause {
-            ValidationCause::Change => validators.listen_change.iter().any(|path| path == source),
-            ValidationCause::Blur => validators.listen_blur.iter().any(|path| path == source),
-            _ => false,
-        }
+        self.record().layers().iter().any(|layer| {
+            let validators = layer.validators.borrow();
+            let paths = match cause {
+                ValidationCause::Change => &validators.listen_change,
+                ValidationCause::Blur => &validators.listen_blur,
+                _ => return false,
+            };
+            paths.iter().any(|path| path == source)
+        })
     }
 
     fn invalid(&self) -> bool {
         !self.read_entry().effective().is_empty()
     }
 
-    fn focus(&self) {
-        Field::focus(self);
+    fn focus(&self) -> bool {
+        self.focus_control()
     }
 
     fn set_from_form(&self, cause: ValidationCause, message: Option<ValidationError>) {
         self.with_entry(|entry| entry.from_form.set(cause, message));
+    }
+
+    fn set_from_group(&self, cause: ValidationCause, message: Option<ValidationError>) {
+        self.with_entry(|entry| entry.from_group.set(cause, message));
     }
 
     fn set_server(&self, message: ValidationError) {
@@ -1107,22 +1358,34 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> AnyField<H>
         self.with_entry(|entry| entry.touched = true);
     }
 
+    fn mark_blurred(&self) {
+        self.with_entry(|entry| entry.blurred = true);
+    }
+
     fn snapshot(&self) -> FieldMeta {
         self.snapshot_meta()
     }
 
     fn fire_submit(&self) {
-        let listener = self.inner().listeners.borrow().on_submit.clone();
-        if let Some(listener) = listener {
-            listener(&self.value_untracked());
+        let Some(value) = self.current_value() else {
+            return;
+        };
+        for layer in self.record().layers() {
+            let listener = layer.listeners.borrow().on_submit.clone();
+            if let Some(listener) = listener {
+                listener(&value);
+            }
         }
     }
 
     fn reset_value(&self) {
-        let inner = self.inner();
+        let record = self.record();
         self.form.state.with(|state| {
-            if let Some(baseline) = inner.access.read_opt(state.baseline()).cloned() {
-                *inner.access.write(state.current_mut()) = baseline;
+            let baseline = record.access.read_opt(state.baseline()).cloned();
+            if let (Some(baseline), Some(slot)) =
+                (baseline, record.access.write_opt(state.current_mut()))
+            {
+                *slot = baseline;
             }
         });
         self.reset_meta();
@@ -1138,9 +1401,13 @@ impl<H: Clone + PartialEq + 'static, T: Clone + PartialEq + 'static> AnyField<H>
     }
 
     fn cancel_all(&self) {
-        for slot in self.inner().slots.borrow_mut().iter_mut() {
+        let record = self.record();
+        for slot in record.slots.borrow_mut().iter_mut() {
             slot.cancel();
         }
-        self.inner().change_listener.borrow_mut().cancel();
+        for layer in record.layers() {
+            layer.change_listener.borrow_mut().cancel();
+            layer.blur_listener.borrow_mut().cancel();
+        }
     }
 }

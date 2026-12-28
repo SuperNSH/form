@@ -9,6 +9,7 @@ pub struct Listeners<V> {
     pub(crate) on_mount: Option<Callback<V>>,
     pub(crate) on_submit: Option<Callback<V>>,
     pub(crate) on_change_debounce: Duration,
+    pub(crate) on_blur_debounce: Duration,
 }
 
 pub type FieldListeners<T> = Listeners<T>;
@@ -23,6 +24,7 @@ impl<V> Default for Listeners<V> {
             on_mount: None,
             on_submit: None,
             on_change_debounce: Duration::ZERO,
+            on_blur_debounce: Duration::ZERO,
         }
     }
 }
@@ -54,6 +56,11 @@ impl<V> Listeners<V> {
 
     pub fn on_change_debounce(mut self, delay: Duration) -> Self {
         self.on_change_debounce = delay;
+        self
+    }
+
+    pub fn on_blur_debounce(mut self, delay: Duration) -> Self {
+        self.on_blur_debounce = delay;
         self
     }
 }

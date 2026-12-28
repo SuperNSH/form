@@ -1,5 +1,8 @@
 use std::any::Any;
+use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
+use std::panic::Location;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::time::Duration;
@@ -7,7 +10,9 @@ use std::time::Duration;
 use gpui_form_core::{FieldPath, FormState, PathSegment};
 use nsh_core::prelude::*;
 
-use crate::field::{Access, AnyField, Field, Locate, access};
+use crate::array::Table;
+use crate::field::{Access, AnyField, Field, Id, Locate, Part, Record, access};
+use crate::group::{AnyGroup, FieldGroup, FormGroup};
 use crate::listeners::{Callback, FormListeners};
 use crate::meta::{Entries, Entry, FieldInfo, FieldMeta, FieldMetaBase, Node, Signals, Slot};
 use crate::validation::{
@@ -19,13 +24,15 @@ pub type SubmitError = FormValidationResult;
 
 pub type SubmitResult = Result<(), SubmitError>;
 
+type Persist<H> = Rc<dyn Fn(&H, &H, &[String]) -> Result<(), String>>;
+
 pub(crate) type SaveFn<H> = Box<dyn FnOnce(H) -> Pin<Box<dyn Future<Output = SubmitResult>>>>;
 type SubmitFn<H> = Rc<dyn Fn(H) -> Pin<Box<dyn Future<Output = SubmitResult>>>>;
 
 pub struct FormValidators<H> {
-    sync: [Vec<FormRule<H>>; CAUSE_COUNT],
-    asynch: [Vec<AsyncFormRule<H>>; CAUSE_COUNT],
-    debounce: [Option<Duration>; CAUSE_COUNT],
+    pub(crate) sync: [Vec<FormRule<H>>; CAUSE_COUNT],
+    pub(crate) asynch: [Vec<AsyncFormRule<H>>; CAUSE_COUNT],
+    pub(crate) debounce: [Option<Duration>; CAUSE_COUNT],
 }
 
 impl<H> Default for FormValidators<H> {
@@ -77,6 +84,46 @@ impl<H: 'static> FormValidators<H> {
     pub fn on_submit_schema(self, schema: impl crate::Schema<H> + 'static) -> Self {
         self.push_sync(ValidationCause::Submit, move |values: &H| {
             crate::schema::to_result(schema.check(values))
+        })
+    }
+
+    pub fn on_mount_schema(self, schema: impl crate::Schema<H> + 'static) -> Self {
+        self.push_sync(ValidationCause::Mount, move |values: &H| {
+            crate::schema::to_result(schema.check(values))
+        })
+    }
+
+    pub fn on_dynamic_schema(self, schema: impl crate::Schema<H> + 'static) -> Self {
+        self.push_sync(ValidationCause::Dynamic, move |values: &H| {
+            crate::schema::to_result(schema.check(values))
+        })
+    }
+
+    pub fn on_change_async_schema<S: crate::AsyncSchema<H> + 'static>(self, schema: S) -> Self {
+        self.push_async(ValidationCause::Change, move |values: H| {
+            let found = schema.check(values);
+            async move { crate::schema::to_result(found.await) }
+        })
+    }
+
+    pub fn on_blur_async_schema<S: crate::AsyncSchema<H> + 'static>(self, schema: S) -> Self {
+        self.push_async(ValidationCause::Blur, move |values: H| {
+            let found = schema.check(values);
+            async move { crate::schema::to_result(found.await) }
+        })
+    }
+
+    pub fn on_submit_async_schema<S: crate::AsyncSchema<H> + 'static>(self, schema: S) -> Self {
+        self.push_async(ValidationCause::Submit, move |values: H| {
+            let found = schema.check(values);
+            async move { crate::schema::to_result(found.await) }
+        })
+    }
+
+    pub fn on_dynamic_async_schema<S: crate::AsyncSchema<H> + 'static>(self, schema: S) -> Self {
+        self.push_async(ValidationCause::Dynamic, move |values: H| {
+            let found = schema.check(values);
+            async move { crate::schema::to_result(found.await) }
         })
     }
 
@@ -148,16 +195,18 @@ impl<H: 'static> FormValidators<H> {
     }
 }
 
-pub(crate) type Loader<H> = Rc<dyn Fn() -> Option<H>>;
+pub(crate) type Loader<H> = Rc<dyn Fn(&H, &[String]) -> Option<H>>;
 
 pub(crate) struct FormRuntime<H: 'static> {
     defaults: H,
-    persist: Option<Callback<H>>,
+    persist: Option<Persist<H>>,
+    omit: Vec<String>,
     restore: Option<Loader<H>>,
     persist_debounce: Duration,
     persist_slot: Slot,
     last_saved: Option<H>,
     persist_writes: usize,
+    baseline_moves: u64,
     form_id: String,
     default_meta: Option<Rc<dyn Any>>,
     validators: FormValidators<H>,
@@ -172,6 +221,7 @@ pub(crate) struct FormRuntime<H: 'static> {
     slots: [Slot; CAUSE_COUNT],
     pending: [bool; CAUSE_COUNT],
     listener_slot: Slot,
+    blur_listener_slot: Slot,
 }
 
 impl<H: 'static> FormRuntime<H> {
@@ -187,13 +237,22 @@ impl<H: 'static> FormRuntime<H> {
         self.can_submit_when_invalid = new.can_submit_when_invalid;
         self.on_submit_invalid = new.on_submit_invalid;
         self.on_submit = new.on_submit;
+        if self.persist.is_none() {
+            self.last_saved = None;
+        }
+        self.persist = new.persist;
+        self.omit = new.omit;
+        self.restore = new.restore;
+        self.persist_debounce = new.persist_debounce;
     }
 }
 
 pub struct FormOptions<H> {
     default_values: H,
-    persist_hook: Option<Callback<H>>,
+    persist_hook: Option<Persist<H>>,
+    omit: Vec<String>,
     restore_hook: Option<Loader<H>>,
+    load_draft: bool,
     persist_debounce: Duration,
     default_state: Option<FormStateSnapshot<H>>,
     transform: Option<StateTransform<H>>,
@@ -214,7 +273,9 @@ impl<H: 'static> FormOptions<H> {
         Self {
             default_values,
             persist_hook: None,
+            omit: Vec::new(),
             restore_hook: None,
+            load_draft: false,
             persist_debounce: Duration::from_millis(300),
             default_state: None,
             transform: None,
@@ -233,6 +294,7 @@ impl<H: 'static> FormOptions<H> {
 
     pub fn default_state(mut self, state: FormStateSnapshot<H>) -> Self {
         self.default_state = Some(state);
+        self.load_draft = false;
         self
     }
 
@@ -250,21 +312,24 @@ impl<H: 'static> FormOptions<H> {
         H: Clone + serde::Serialize + serde::de::DeserializeOwned,
     {
         let key = key.into();
-        let saved = nsh_core::storage::Storage::get_item(&key)
-            .and_then(|saved| serde_json::from_str::<H>(&saved).ok());
-        if let Some(values) = saved {
-            self.default_state = Some(FormStateSnapshot::from_values(values));
-        }
         let load_key = key.clone();
-        self.restore_hook = Some(Rc::new(move || {
-            nsh_core::storage::Storage::get_item(&load_key)
-                .and_then(|saved| serde_json::from_str::<H>(&saved).ok())
+        self.restore_hook = Some(Rc::new(move |defaults: &H, omit: &[String]| {
+            load_draft(&load_key, defaults, omit)
         }));
-        self.persist_hook = Some(Rc::new(move |values: &H| {
-            if let Ok(text) = serde_json::to_string(values) {
-                let _ = nsh_core::storage::Storage::set_item(key.clone(), text);
-            }
-        }));
+        self.load_draft = true;
+        self.persist_hook = Some(Rc::new(
+            move |values: &H, defaults: &H, omit: &[String]| -> Result<(), String> {
+                let text = saved_text(values, defaults, omit).map_err(|error| error.to_string())?;
+                nsh_core::storage::Storage::set_item(key.clone(), text)
+                    .map_err(|error| error.to_string())
+            },
+        ));
+        self
+    }
+
+    #[cfg(feature = "persist")]
+    pub fn omit(mut self, paths: &[&str]) -> Self {
+        self.omit.extend(paths.iter().map(|path| normalized(path)));
         self
     }
 
@@ -327,14 +392,20 @@ impl<H: 'static> FormOptions<H> {
         self
     }
 
-    fn into_parts(self) -> (FormStateSnapshot<H>, FormRuntime<H>)
+    fn into_parts(self) -> (FormStateSnapshot<H>, FormRuntime<H>, bool)
     where
         H: Clone,
     {
-        let initial = match self.default_state {
-            Some(saved) => saved,
-            None => FormStateSnapshot::from_values(self.default_values.clone()),
-        };
+        let draft = self
+            .restore_hook
+            .as_ref()
+            .filter(|_| self.load_draft)
+            .and_then(|load| load(&self.default_values, &self.omit));
+        let given = draft.is_some() || self.default_state.is_some();
+        let initial = draft
+            .map(FormStateSnapshot::from_values)
+            .or(self.default_state)
+            .unwrap_or_else(|| FormStateSnapshot::from_values(self.default_values.clone()));
         let initial = match &self.transform {
             Some(transform) => transform(initial),
             None => initial,
@@ -343,11 +414,13 @@ impl<H: 'static> FormOptions<H> {
         let runtime = FormRuntime {
             defaults: self.default_values,
             persist: self.persist_hook,
+            omit: self.omit,
             restore: self.restore_hook,
             persist_debounce: self.persist_debounce,
             persist_slot: Slot::default(),
             last_saved,
             persist_writes: 0,
+            baseline_moves: 0,
             form_id: self.form_id,
             default_meta: self.default_meta,
             validators: self.validators,
@@ -362,8 +435,9 @@ impl<H: 'static> FormOptions<H> {
             slots: Default::default(),
             pending: [false; CAUSE_COUNT],
             listener_slot: Slot::default(),
+            blur_listener_slot: Slot::default(),
         };
-        (initial, runtime)
+        (initial, runtime, given)
     }
 }
 
@@ -384,6 +458,9 @@ pub struct Form<H: 'static> {
     pub(crate) owner: Owner,
     pub(crate) entries: Stored<Entries>,
     fields: Stored<Vec<Rc<dyn AnyField<H>>>>,
+    tables: Stored<HashMap<Id, Rc<Table<H>>>>,
+    loose: Stored<BTreeMap<String, ErrorMap>>,
+    groups: Stored<Vec<Rc<dyn AnyGroup<H>>>>,
     runtime: Stored<FormRuntime<H>>,
     last_root: Stored<Option<H>>,
     pub(crate) flags: FormSignals,
@@ -414,8 +491,11 @@ pub(crate) struct FormSignals {
     pub form_valid: Signal<bool>,
     pub can_submit: Signal<bool>,
     pub errors: Signal<ErrorMap>,
+    pub loose: Signal<Vec<(String, ErrorMap)>>,
     pub form_pending: Signal<bool>,
     pub last_error: Signal<Option<SubmitError>>,
+    pub persist_error: Signal<Option<String>>,
+    pub moved: Signal<u64>,
 }
 
 impl FormSignals {
@@ -431,8 +511,11 @@ impl FormSignals {
             form_valid: signal(true),
             can_submit: signal(true),
             errors: signal(ErrorMap::default()),
+            loose: signal(Vec::new()),
             form_pending: signal(false),
             last_error: signal(None),
+            persist_error: signal(None),
+            moved: signal(0),
         }
     }
 }
@@ -442,7 +525,7 @@ pub fn use_form<H: Clone + PartialEq + 'static>(initial: H) -> Form<H> {
 }
 
 pub fn use_form_with<H: Clone + PartialEq + 'static>(options: FormOptions<H>) -> Form<H> {
-    let (initial, runtime) = options.into_parts();
+    let (initial, runtime, _) = options.into_parts();
     let mut state = FormState::new(runtime.defaults.clone());
     state.replace_current(initial.values.clone());
     let form = Form {
@@ -450,6 +533,9 @@ pub fn use_form_with<H: Clone + PartialEq + 'static>(options: FormOptions<H>) ->
         owner: Owner::current(),
         entries: stored(Entries::new()),
         fields: stored(Vec::new()),
+        tables: stored(HashMap::new()),
+        loose: stored(BTreeMap::new()),
+        groups: stored(Vec::new()),
         runtime: stored(runtime),
         last_root: stored(None),
         flags: FormSignals::new(),
@@ -517,6 +603,7 @@ pub struct FormSnapshot<H> {
 pub struct AllErrors {
     pub form: ErrorMap,
     pub fields: Vec<(FieldPath, ErrorMap)>,
+    pub unmatched: Vec<(String, ErrorMap)>,
 }
 
 struct SyncReport {
@@ -526,6 +613,103 @@ struct SyncReport {
 
 fn is_within(path: &FieldPath, prefix: &FieldPath) -> bool {
     path.segments().starts_with(prefix.segments())
+}
+
+#[cfg(feature = "persist")]
+fn saved_text<H>(values: &H, defaults: &H, omit: &[String]) -> serde_json::Result<String>
+where
+    H: serde::Serialize + serde::de::DeserializeOwned,
+{
+    if omit.is_empty() {
+        return serde_json::to_string(values);
+    }
+    let mut saved = serde_json::to_value(values)?;
+    leave_out(&mut saved, defaults, omit)?;
+    H::deserialize(&saved)?;
+    serde_json::to_string(&saved)
+}
+
+#[cfg(feature = "persist")]
+fn load_draft<H>(key: &str, defaults: &H, omit: &[String]) -> Option<H>
+where
+    H: serde::Serialize + serde::de::DeserializeOwned,
+{
+    let saved = nsh_core::storage::Storage::get_item(key)?;
+    if omit.is_empty() {
+        return serde_json::from_str(&saved).ok();
+    }
+    let mut draft: serde_json::Value = serde_json::from_str(&saved).ok()?;
+    let stored = draft.clone();
+    leave_out(&mut draft, defaults, omit).ok()?;
+    if draft != stored {
+        let _ = nsh_core::storage::Storage::set_item(key.to_owned(), draft.to_string());
+    }
+    serde_json::from_value(draft).ok()
+}
+
+#[cfg(feature = "persist")]
+fn leave_out<H: serde::Serialize>(
+    saved: &mut serde_json::Value,
+    defaults: &H,
+    omit: &[String],
+) -> serde_json::Result<()> {
+    let defaults = serde_json::to_value(defaults)?;
+    for path in omit {
+        let parts: Vec<&str> = path.split('.').collect();
+        omit_path(saved, Some(&defaults), &parts);
+    }
+    Ok(())
+}
+
+#[cfg(feature = "persist")]
+fn omit_path(value: &mut serde_json::Value, default: Option<&serde_json::Value>, path: &[&str]) {
+    let Some((head, rest)) = path.split_first() else {
+        *value = default.cloned().unwrap_or_else(|| blank(value));
+        return;
+    };
+    match value {
+        serde_json::Value::Object(map) => {
+            if let Some(child) = map.get_mut(*head) {
+                omit_path(child, default.and_then(|default| default.get(head)), rest);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            let only = head.parse::<usize>().ok();
+            for (index, item) in items.iter_mut().enumerate() {
+                let below = default.and_then(|default| default.get(index));
+                match only {
+                    Some(only) if only == index => omit_path(item, below, rest),
+                    Some(_) => {}
+                    None => omit_path(item, below, path),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(feature = "persist")]
+fn blank(value: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::Null => Value::Null,
+        Value::Bool(_) => Value::Bool(false),
+        Value::Number(_) => Value::from(0),
+        Value::String(_) => Value::from(""),
+        Value::Array(_) => Value::Array(Vec::new()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| (key.clone(), blank(value)))
+                .collect(),
+        ),
+    }
+}
+
+pub(crate) fn normalized(path: &str) -> String {
+    path.split(['.', '[', ']'])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(".")
 }
 
 fn default_meta() -> FieldMeta {
@@ -539,34 +723,167 @@ fn default_meta() -> FieldMeta {
     }
 }
 
-fn focus_first_invalid<H: 'static>(targets: &[Rc<dyn AnyField<H>>]) {
-    if let Some(first) = targets.iter().find(|field| field.invalid()) {
-        first.focus();
-    }
+pub(crate) fn focus_first_invalid<H: 'static>(targets: &[Rc<dyn AnyField<H>>]) {
+    targets
+        .iter()
+        .filter(|field| field.invalid())
+        .any(|field| field.focus());
 }
 
 impl<H: Clone + PartialEq + 'static> Form<H> {
+    #[track_caller]
     pub fn field<T, G, M>(&self, path: &[&'static str], get: G, get_mut: M) -> Field<H, T>
     where
         T: Clone + PartialEq + 'static,
         G: Fn(&H) -> &T + 'static,
         M: Fn(&mut H) -> &mut T + 'static,
     {
-        let path = FieldPath::new(path);
-        let locate: Locate = Rc::new(move || Some(path.clone()));
-        self.register(access(get, get_mut), locate, None)
+        let id: Id = path.iter().copied().map(Part::Name).collect();
+        let field_path = FieldPath::new(path);
+        let locate: Locate = Rc::new(move || Some(field_path.clone()));
+        self.register(Location::caller(), id, access(get, get_mut), locate)
+    }
+
+    #[track_caller]
+    pub fn field_group<G, Get, GetMut>(
+        &self,
+        path: &[&'static str],
+        get: Get,
+        get_mut: GetMut,
+    ) -> FieldGroup<H, G>
+    where
+        G: Clone + PartialEq + 'static,
+        Get: Fn(&H) -> &G + 'static,
+        GetMut: Fn(&mut H) -> &mut G + 'static,
+    {
+        FieldGroup::new(self.field(path, get, get_mut))
+    }
+
+    #[track_caller]
+    pub fn form_group<G, Get, GetMut>(
+        &self,
+        path: &[&'static str],
+        get: Get,
+        get_mut: GetMut,
+    ) -> FormGroup<H, G>
+    where
+        G: Clone + PartialEq + 'static,
+        Get: Fn(&H) -> &G + 'static,
+        GetMut: Fn(&mut H) -> &mut G + 'static,
+    {
+        FormGroup::new(self.field_group(path, get, get_mut))
+    }
+
+    pub(crate) fn add_group(&self, group: Rc<dyn AnyGroup<H>>) {
+        self.groups.with(|groups| {
+            groups.retain(|group| !group.retired());
+            groups.push(group);
+        });
+    }
+
+    fn live_groups(&self) -> Vec<Rc<dyn AnyGroup<H>>> {
+        self.groups.with(|groups| {
+            groups.retain(|group| !group.retired());
+            groups.clone()
+        })
+    }
+
+    pub(crate) fn group_event(&self, path: &FieldPath, event: Event) {
+        for group in self.live_groups() {
+            group.event(path, event);
+        }
     }
 
     pub(crate) fn register<T: Clone + PartialEq + 'static>(
         &self,
+        site: &'static Location<'static>,
+        id: Id,
         access: Access<H, T>,
         locate: Locate,
-        shape: Option<fn(&T) -> usize>,
     ) -> Field<H, T> {
-        let field = self.owner.run(|| Field::new(*self, access, locate, shape));
+        let found = self
+            .registered()
+            .into_iter()
+            .filter(|field| field.id() == id)
+            .find_map(|field| field.record_any().downcast::<Record<H, T>>().ok());
+        if let Some(record) = found {
+            return self.owner.run(|| Field::handle(*self, record, site));
+        }
+        let record = Rc::new(Record::new(id, access, locate));
+        let field = self.owner.run(|| Field::handle(*self, record, site));
         self.fields.with(|fields| fields.push(Rc::new(field)));
+        self.adopt_loose(field.try_path());
         self.bump();
         field
+    }
+
+    pub(crate) fn table(&self, id: Id, make: impl FnOnce() -> Table<H>) -> Rc<Table<H>> {
+        self.tables
+            .with(|tables| tables.entry(id).or_insert_with(|| Rc::new(make())).clone())
+    }
+
+    fn adopt_loose(&self, path: Option<FieldPath>) {
+        let Some(path) = path else {
+            return;
+        };
+        let Some(errors) = self.loose.with(|loose| loose.remove(&path.to_string())) else {
+            return;
+        };
+        self.signals_for(&path);
+        self.entries.with(|entries| {
+            if let Some(node) = entries.get_mut(&path) {
+                node.entry.from_form = errors.over(&node.entry.from_form);
+            }
+        });
+    }
+
+    fn drop_missing_rows(&self) {
+        let tables: Vec<(Id, Rc<Table<H>>)> = self.tables.with(|tables| {
+            tables
+                .iter()
+                .map(|(id, table)| (id.clone(), table.clone()))
+                .collect()
+        });
+        for (id, table) in tables {
+            let Some(len) = self.state.with(|state| (table.len)(state.current())) else {
+                self.tables.with(|tables| tables.remove(&id));
+                continue;
+            };
+            let before = table.rows.borrow().keys.len();
+            table.rows.borrow_mut().sync(len);
+            if len < before
+                && let Some(prefix) = (table.locate)()
+            {
+                self.forget_rows_from(&prefix, len);
+            }
+        }
+        let gone: Vec<Rc<dyn AnyField<H>>> = self
+            .registered()
+            .into_iter()
+            .filter(|field| field.path().is_none())
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        for field in &gone {
+            field.cancel_all();
+        }
+        self.fields.with(|fields| {
+            fields.retain(|field| !gone.iter().any(|dead| dead.key() == field.key()));
+        });
+    }
+
+    fn forget_rows_from(&self, prefix: &FieldPath, len: usize) {
+        let depth = prefix.segments().len();
+        self.entries.with(|entries| {
+            for (path, node) in entries.iter_mut() {
+                if is_within(path, prefix)
+                    && matches!(path.segments().get(depth), Some(PathSegment::Index(row)) if *row >= len)
+                {
+                    node.entry = Entry::default();
+                }
+            }
+        });
     }
 
     pub(crate) fn bump(&self) {
@@ -577,6 +894,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
             self.last_root.with(|last| *last = Some(now));
         }
         batch(|| {
+            self.drop_missing_rows();
             for field in self.registered() {
                 field.publish();
             }
@@ -635,13 +953,26 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
             .runtime
             .with(|runtime| runtime.last_saved.as_ref() != Some(&now));
         if !differs {
+            self.flags.persist_error.set(None);
             return;
         }
-        persist(&now);
-        self.runtime.with(|runtime| {
-            runtime.last_saved = Some(now);
-            runtime.persist_writes += 1;
-        });
+        let (defaults, omit) = self
+            .runtime
+            .with(|runtime| (runtime.defaults.clone(), runtime.omit.clone()));
+        match persist(&now, &defaults, &omit) {
+            Ok(()) => {
+                self.runtime.with(|runtime| {
+                    runtime.last_saved = Some(now);
+                    runtime.persist_writes += 1;
+                });
+                self.flags.persist_error.set(None);
+            }
+            Err(error) => self.flags.persist_error.set(Some(error)),
+        }
+    }
+
+    pub fn persist_error(&self) -> Option<String> {
+        self.flags.persist_error.get()
     }
 
     pub fn save_values(&self) {
@@ -651,8 +982,11 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
 
     pub fn restore_values(&self) {
         self.runtime.with(|runtime| runtime.persist_slot.cancel());
-        let loader = self.runtime.with(|runtime| runtime.restore.clone());
-        let Some(values) = loader.and_then(|load| load()) else {
+        let loader = self.runtime.with(|runtime| {
+            let load = runtime.restore.clone()?;
+            Some((load, runtime.defaults.clone(), runtime.omit.clone()))
+        });
+        let Some(values) = loader.and_then(|(load, defaults, omit)| load(&defaults, &omit)) else {
             return;
         };
         self.runtime
@@ -704,8 +1038,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
 
     pub fn update(&self, options: FormOptions<H>) {
         let untouched = !self.flags.touched.get_untracked();
-        let state = options.default_state.clone();
-        let (initial, settings) = options.into_parts();
+        let (initial, settings, given) = options.into_parts();
         if untouched
             && self
                 .runtime
@@ -714,9 +1047,10 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
             let defaults = settings.defaults.clone();
             self.state
                 .with(|current| *current = FormState::new(defaults));
+            self.note_baseline_move();
         }
         self.runtime.with(|runtime| runtime.take_settings(settings));
-        if untouched && state.is_some() {
+        if untouched && given {
             self.state
                 .with(|current| current.replace_current(initial.values.clone()));
             self.restore_extras(&initial);
@@ -743,6 +1077,11 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         }
         let errors = self.runtime.with(|runtime| runtime.errors.clone());
         let form_valid = errors.is_empty();
+        let loose = self.loose_errors();
+        fields_valid &= loose.is_empty();
+        mount_error |= loose
+            .iter()
+            .any(|(_, errors)| errors.get(ValidationCause::Mount).is_some());
         mount_error |= errors.get(ValidationCause::Mount).is_some();
         let attempts = self.attempts.get_untracked();
         let submitting = self.submitting.get_untracked();
@@ -765,6 +1104,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         flags.form_valid.set(form_valid);
         flags.can_submit.set(can_submit);
         flags.errors.set(errors);
+        flags.loose.set(loose);
         flags.form_pending.set(form_pending);
     }
 
@@ -787,6 +1127,15 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         })
     }
 
+    fn loose_errors(&self) -> Vec<(String, ErrorMap)> {
+        self.loose.with(|loose| {
+            loose
+                .iter()
+                .map(|(path, errors)| (path.clone(), errors.clone()))
+                .collect()
+        })
+    }
+
     pub(crate) fn registered(&self) -> Vec<Rc<dyn AnyField<H>>> {
         self.fields.with(|fields| fields.clone())
     }
@@ -801,13 +1150,17 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         self.runtime.with(|runtime| runtime.async_debounce)
     }
 
-    fn runs_async_always(&self) -> bool {
+    pub(crate) fn runs_async_always(&self) -> bool {
         self.runtime.with(|runtime| runtime.async_always)
     }
 
     fn causes(&self, event: Event) -> Vec<ValidationCause> {
+        self.causes_at(event, self.attempts.get_untracked())
+    }
+
+    pub(crate) fn causes_at(&self, event: Event, attempts: u32) -> Vec<ValidationCause> {
         let logic = self.runtime.with(|runtime| runtime.logic);
-        plan(event, logic, self.attempts.get_untracked())
+        plan(event, logic, attempts)
     }
 
     pub fn values(&self) -> H {
@@ -965,10 +1318,12 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         AllErrors {
             form: self.error_map(),
             fields,
+            unmatched: self.flags.loose.get(),
         }
     }
 
     pub fn reset(&self) {
+        self.note_baseline_move();
         self.state.with(FormState::reset_to_baseline);
         self.clear_feedback();
         self.attempts.set(0);
@@ -976,6 +1331,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
     }
 
     pub fn mark_saved(&self) {
+        self.note_baseline_move();
         self.state.with(FormState::sync_baseline);
         self.bump();
     }
@@ -985,6 +1341,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
     }
 
     pub fn reset_with(&self, values: H) {
+        self.note_baseline_move();
         self.state.with(|state| *state = FormState::new(values));
         self.clear_feedback();
         self.attempts.set(0);
@@ -1047,6 +1404,10 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         self.fields.with(|fields| {
             fields.retain(|field| !doomed.iter().any(|gone| gone.key() == field.key()));
         });
+        let gone = path.to_string();
+        self.loose.with(|loose| {
+            loose.retain(|key, _| key != &gone && !key.starts_with(&format!("{gone}.")));
+        });
         self.entries.with(|entries| {
             for (own, node) in entries.iter_mut() {
                 if is_within(own, path) {
@@ -1084,6 +1445,9 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
     pub fn mount(&self) {
         let targets = self.registered();
         self.run_event(Event::Mount, &targets, false);
+        for group in self.live_groups() {
+            group.mount();
+        }
         let listener = self
             .runtime
             .with(|runtime| runtime.listeners.on_mount.clone());
@@ -1157,14 +1521,14 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
     }
 
     pub fn set_error(&self, error: SubmitError) {
-        let targets = self.registered();
-        self.apply_submit_error(error, &targets);
+        self.apply_submit_error(error);
     }
 
     pub fn clear_error(&self) {
         self.flags.last_error.set(None);
         self.runtime
             .with(|runtime| runtime.errors.set(ValidationCause::Server, None));
+        self.set_loose(ValidationCause::Server, &[]);
         self.bump();
     }
 
@@ -1188,6 +1552,13 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
             .iter()
             .map(|field| field.snapshot().errors().len())
             .sum::<usize>()
+            + self
+                .flags
+                .loose
+                .get()
+                .iter()
+                .map(|(_, errors)| errors.messages().len())
+                .sum::<usize>()
             + self.errors().len();
         let pending_validations = fields
             .iter()
@@ -1294,6 +1665,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
 
         let targets = self.registered();
         let values = self.values_untracked();
+        let baseline_moves = self.baseline_moves();
         let causes = self.causes(Event::Submit);
         let report = self.run_sync(&causes, &targets);
         let always = self.runs_async_always();
@@ -1313,21 +1685,24 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
                 return;
             }
             self.submitting.set(true);
-            self.spawn_owned(async move { form.succeed(values, save, targets).await });
+            self.spawn_owned(
+                async move { form.succeed(values, save, targets, baseline_moves).await },
+            );
             return;
         }
         self.submitting.set(true);
         let any_failed = report.form_error || report.fields.iter().any(|failed| *failed);
         let failed = report.fields;
         self.spawn_owned(async move {
-            form.run_submit_checks(causes, &targets, failed, any_failed, &values)
+            let rejected = form
+                .run_submit_checks(causes, &targets, failed, any_failed, &values)
                 .await;
-            if form.any_error_now() {
+            if rejected || form.any_error_now() {
                 form.submitting.set(false);
                 form.reject(&targets, &values);
                 return;
             }
-            form.succeed(values, save, targets).await;
+            form.succeed(values, save, targets, baseline_moves).await;
         });
     }
 
@@ -1338,8 +1713,9 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         failed: Vec<bool>,
         any_failed: bool,
         values: &H,
-    ) {
+    ) -> bool {
         let always = self.runs_async_always();
+        let rejected = Rc::new(Cell::new(false));
         let mut jobs = Vec::new();
         for (field, failed) in targets.iter().zip(failed) {
             for cause in &causes {
@@ -1350,12 +1726,14 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
                     field.cancel_async(*cause);
                     continue;
                 }
-                if let Some(job) = field.job(*cause, values) {
+                if let Some(job) = field.submit_job(*cause, values) {
                     let generation = field.begin_async(*cause);
                     let field = Rc::clone(field);
                     let cause = *cause;
+                    let rejected = rejected.clone();
                     jobs.push(Box::pin(async move {
                         let answer = job.await;
+                        rejected.set(rejected.get() || answer.is_some());
                         field.finish_async(cause, generation, answer);
                     }) as Pin<Box<dyn Future<Output = ()>>>);
                 }
@@ -1369,11 +1747,14 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
                 self.cancel_form_async(cause);
                 continue;
             }
-            if let Some(job) = self.form_job(cause, values) {
+            if let Some(job) = self.form_job(cause, values, true) {
                 let generation = self.begin_form_async(cause);
                 let form = self;
+                let rejected = rejected.clone();
                 jobs.push(Box::pin(async move {
                     let result = job.await;
+                    let failed = result.form.is_some() || !result.fields.is_empty();
+                    rejected.set(rejected.get() || failed);
                     form.finish_form_async(cause, generation, result);
                 }) as Pin<Box<dyn Future<Output = ()>>>);
             }
@@ -1382,9 +1763,16 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         for handle in handles {
             handle.await;
         }
+        rejected.get()
     }
 
-    async fn succeed(self, values: H, save: SaveFn<H>, targets: Vec<Rc<dyn AnyField<H>>>) {
+    async fn succeed(
+        self,
+        values: H,
+        save: SaveFn<H>,
+        targets: Vec<Rc<dyn AnyField<H>>>,
+        baseline_moves: u64,
+    ) {
         for field in &targets {
             field.fire_submit();
         }
@@ -1397,31 +1785,60 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
         let outcome = save(values.clone()).await;
         match outcome {
             Ok(()) => {
-                self.state.with(FormState::sync_baseline);
+                if self.baseline_moves() == baseline_moves {
+                    self.save_baseline(values);
+                }
                 self.succeeded.set(true);
                 self.successful.set(true);
             }
             Err(error) => {
                 self.successful.set(false);
-                self.apply_submit_error(error, &targets);
+                self.apply_submit_error(error);
             }
         }
         self.bump();
         self.submitting.set(false);
     }
 
-    fn apply_submit_error(&self, error: SubmitError, targets: &[Rc<dyn AnyField<H>>]) {
+    fn baseline_moves(&self) -> u64 {
+        self.runtime.with(|runtime| runtime.baseline_moves)
+    }
+
+    fn note_baseline_move(&self) {
+        self.runtime.with(|runtime| runtime.baseline_moves += 1);
+    }
+
+    fn save_baseline(&self, saved: H) {
+        self.state.with(|state| {
+            let edited = state.current().clone();
+            state.replace_current(saved);
+            state.sync_baseline();
+            state.replace_current(edited);
+        });
+    }
+
+    fn apply_submit_error(&self, error: SubmitError) {
         self.flags.last_error.set(Some(error.clone()));
         if let Some(message) = error.form {
             self.runtime
                 .with(|runtime| runtime.errors.set(ValidationCause::Server, Some(message)));
         }
+        let records = self.registered();
         for (path, message) in error.fields {
-            let target = targets.iter().find(|field| {
-                field.path().map(|own| own.to_string()).as_deref() == Some(path.as_str())
-            });
-            if let Some(field) = target {
-                field.set_server(message);
+            let path = normalized(&path);
+            let target = records
+                .iter()
+                .find(|field| field.path().is_some_and(|own| own.to_string() == path));
+            match target {
+                Some(field) => field.set_server(message),
+                None => {
+                    self.loose.with(|loose| {
+                        loose
+                            .entry(path)
+                            .or_default()
+                            .set(ValidationCause::Server, Some(message));
+                    });
+                }
             }
         }
         self.bump();
@@ -1439,6 +1856,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
 
     fn any_error_now(&self) -> bool {
         self.registered().iter().any(|field| field.invalid())
+            || self.loose.with(|loose| !loose.is_empty())
             || self.runtime.with(|runtime| !runtime.errors.is_empty())
     }
 
@@ -1450,6 +1868,9 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
     }
 
     fn clear_feedback(&self) {
+        for group in self.live_groups() {
+            group.reset();
+        }
         for field in self.registered() {
             field.cancel_all();
         }
@@ -1458,6 +1879,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
                 node.entry = Entry::default();
             }
         });
+        self.loose.with(BTreeMap::clear);
         self.runtime.with(|runtime| {
             runtime.errors = ErrorMap::default();
             for slot in runtime.slots.iter_mut() {
@@ -1465,6 +1887,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
             }
             runtime.pending = [false; CAUSE_COUNT];
             runtime.listener_slot.cancel();
+            runtime.blur_listener_slot.cancel();
         });
         self.submitted.set(false);
         self.succeeded.set(false);
@@ -1499,13 +1922,41 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
     fn apply_form_result(&self, cause: ValidationCause, result: FormValidationResult) {
         self.runtime
             .with(|runtime| runtime.errors.set(cause, result.form.clone()));
+        let mut messages: Vec<(String, String)> = result
+            .fields
+            .into_iter()
+            .map(|(path, message)| (normalized(&path), message))
+            .collect();
+        let mut claimed = Vec::new();
         for field in self.registered() {
-            let message = field
-                .path()
-                .and_then(|path| result.field_message(&path.to_string()).map(str::to_owned));
+            let path = field.path().map(|path| path.to_string());
+            let message = path.as_deref().and_then(|path| {
+                messages
+                    .iter()
+                    .find(|(name, _)| name == path)
+                    .map(|(_, message)| message.clone())
+            });
+            claimed.extend(path);
             field.set_from_form(cause, message);
         }
+        messages.retain(|(path, _)| !claimed.contains(path));
+        self.set_loose(cause, &messages);
         self.bump();
+    }
+
+    fn set_loose(&self, cause: ValidationCause, messages: &[(String, String)]) {
+        self.loose.with(|loose| {
+            for errors in loose.values_mut() {
+                errors.set(cause, None);
+            }
+            for (path, message) in messages {
+                let errors = loose.entry(path.clone()).or_default();
+                if errors.get(cause).is_none() {
+                    errors.set(cause, Some(message.clone()));
+                }
+            }
+            loose.retain(|_, errors| !errors.is_empty());
+        });
     }
 
     pub(crate) fn run_event(
@@ -1551,11 +2002,12 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
             .with(|runtime| !runtime.validators.asynch[cause.index()].is_empty())
     }
 
-    fn form_job(&self, cause: ValidationCause, values: &H) -> Option<FormJob> {
+    fn form_job(&self, cause: ValidationCause, values: &H, immediate: bool) -> Option<FormJob> {
         let (rules, delay) = self.runtime.with(|runtime| {
             let rules = runtime.validators.asynch[cause.index()].clone();
             let delay =
                 runtime.validators.debounce[cause.index()].unwrap_or(runtime.async_debounce);
+            let delay = if immediate { Duration::ZERO } else { delay };
             (rules, delay)
         });
         if rules.is_empty() {
@@ -1615,7 +2067,7 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
     }
 
     fn start_form_async_event(&self, cause: ValidationCause, values: &H) {
-        let Some(job) = self.form_job(cause, values) else {
+        let Some(job) = self.form_job(cause, values, false) else {
             return;
         };
         let generation = self.begin_form_async(cause);
@@ -1659,12 +2111,35 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
     }
 
     pub(crate) fn fire_form_blur(&self) {
-        let listener = self
-            .runtime
-            .with(|runtime| runtime.listeners.on_blur.clone());
-        if let Some(listener) = listener {
-            listener(&self.values_untracked());
+        let (listener, delay) = self.runtime.with(|runtime| {
+            (
+                runtime.listeners.on_blur.clone(),
+                runtime.listeners.on_blur_debounce,
+            )
+        });
+        let Some(listener) = listener else {
+            return;
+        };
+        let values = self.values_untracked();
+        if delay.is_zero() {
+            listener(&values);
+            return;
         }
+        let generation = self
+            .runtime
+            .with(|runtime| runtime.blur_listener_slot.restart());
+        let form = *self;
+        let task = self.spawn_owned(async move {
+            timer(delay).await;
+            if form
+                .runtime
+                .with(|runtime| runtime.blur_listener_slot.is_current(generation))
+            {
+                listener(&values);
+            }
+        });
+        self.runtime
+            .with(|runtime| runtime.blur_listener_slot.set_task(task));
     }
 
     pub(crate) fn rows_from(&self, prefix: &FieldPath, from: usize) -> Vec<Rc<dyn AnyField<H>>> {
@@ -1684,7 +2159,22 @@ impl<H: Clone + PartialEq + 'static> Form<H> {
 
     pub(crate) fn remap_rows(&self, prefix: &FieldPath, remap: impl Fn(usize) -> Option<usize>) {
         self.entries
-            .with(|entries| crate::meta::remap_rows(entries, prefix, remap));
-        self.bump();
+            .with(|entries| crate::meta::remap_rows(entries, prefix, &remap));
+        let head = format!("{prefix}.");
+        self.loose.with(|loose| {
+            *loose = std::mem::take(loose)
+                .into_iter()
+                .filter_map(|(path, errors)| {
+                    let Some(rest) = path.strip_prefix(&head) else {
+                        return Some((path, errors));
+                    };
+                    let (row, tail) = rest.split_at(rest.find('.').unwrap_or(rest.len()));
+                    let Ok(row) = row.parse::<usize>() else {
+                        return Some((path, errors));
+                    };
+                    remap(row).map(|row| (format!("{head}{row}{tail}"), errors))
+                })
+                .collect();
+        });
     }
 }
