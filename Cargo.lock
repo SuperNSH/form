@@ -1619,7 +1619,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-form"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "freeoxide-gpui-form-core",
  "nsh-base",
