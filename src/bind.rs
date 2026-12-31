@@ -6,9 +6,9 @@ use nsh_base::rich_editor::view::{RichEditor, RichEditorApi, RichEditorChange, R
 use nsh_base::{
     CalendarElement, CalendarValue, CheckboxElement, ColorPickerElement, Combobox, ComboboxApi,
     ComboboxElement, Date, DatePickerElement, DatePickerValue, DateTime, Editor, EditorApi,
-    EditorElement, Input, NumberInput, NumberInputApi, NumberInputElement, OtpInput, OtpInputApi,
-    OtpInputElement, PickedDate, RadioElement, SelectElement, ShortcutInputElement, Slider,
-    SliderApi, SliderElement, SliderValue, SwitchElement, TimeFieldElement, TimeOfDay,
+    EditorChange, EditorElement, Input, NumberInput, NumberInputApi, NumberInputElement, OtpInput,
+    OtpInputApi, OtpInputElement, PickedDate, RadioElement, SelectElement, ShortcutInputElement,
+    Slider, SliderApi, SliderElement, SliderValue, SwitchElement, TimeFieldElement, TimeOfDay,
     ToggleElement,
 };
 use nsh_core::JsonValue;
@@ -106,7 +106,7 @@ impl<H: Clone + PartialEq + 'static> Field<H, Option<SharedString>> {
         editor
             .component_ref(&reference)
             .value(move || kept(&had, self.value(), SharedString::default))
-            .on_change(move |next: &SharedString| self.handle_change(Some(next.clone())))
+            .on_change(move |next: &EditorChange| self.handle_change(Some(next.value.clone())))
             .on_blur(move || self.handle_blur())
     }
 
